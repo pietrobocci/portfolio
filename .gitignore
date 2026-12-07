@@ -43,6 +43,9 @@ next-env.d.ts
 # Local-only leak check: the list of banned terms must not be published
 /scripts/check-leaks.mjs
 
+# Health probe output: regenerated on every run, never reviewed as a diff
+/scripts/probe-report.json
+
 # graphify: grafo locale e configurazione dell'assistente, non fanno parte del progetto
 /graphify-out/
 /.claude/settings.json
