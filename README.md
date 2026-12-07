@@ -22,6 +22,8 @@ npm run dev
 | `npm run build` | Production build, including a full type check |
 | `npm test` | Vitest suite over the pure logic of the demo |
 | `npm run lint` | ESLint |
+| `npm run probe` | Checks that the public RPC endpoints still serve the demo's event history |
+| `npm run probe:baseline` | Records today's event counts as the floor `npm run probe` asserts against |
 
 ## The assistant
 
@@ -66,6 +68,21 @@ scans logs from that block, because a public RPC refuses a scan from genesis.
 
 While `deployments` is empty, the demo page renders a "landing soon" notice
 instead of broken panels.
+
+## Watching the demo's event history
+
+Public RPC endpoints prune old logs, cap block ranges and rate-limit, and when
+they do the history panel goes empty rather than erroring. A scheduled
+workflow checks it every six hours, and when it breaks an agent proposes a fix
+that the workflow verifies before a human merges it.
+
+`npm run probe` runs the same check locally. The design, the kill switch and
+the limits are in [docs/modules/rpc-health-loop.md](docs/modules/rpc-health-loop.md).
+
+| Variable | Kind | What it does |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | Actions secret | Lets the repair agent run. Without it the probe still reports; only the repair is skipped. |
+| `LOOP_ENABLED` | Actions variable | Set to `false` to stop the repair agent while leaving the probe running. |
 
 ## The CV
 
