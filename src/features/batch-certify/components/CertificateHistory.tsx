@@ -18,29 +18,16 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePublicClient, useWatchContractEvent } from "wagmi";
 
-import { blockRanges } from "../lib/blockRanges";
 import { formatDateTime, shortenAddress } from "../lib/format";
 import { QC_LABELS } from "../lib/qc";
+import {
+  readHistory,
+  type HistoryReader,
+  type HistoryRow,
+} from "../lib/scanHistory";
 import { useContract } from "../lib/useContract";
 
-type Row = {
-  batchId: string;
-  docHash: `0x${string}`;
-  result: number;
-  issuer: `0x${string}`;
-  issuedAt: bigint;
-  revoked: boolean;
-  revokeReason?: string;
-};
-
 const HISTORY_KEY = ["certificate-history"];
-
-// The pinned endpoint accepts spans of several hundred thousand blocks, so
-// the whole deployed history is two or three requests. That matters as much
-// as the cap itself: firing thirty chunks at once earned a wall of HTTP 429
-// from the same endpoint, and the fallback then inherited a request the
-// second provider cannot answer at all.
-const LOG_CHUNK_SIZE = 200_000n;
 
 export function CertificateHistory() {
   const { chainId, address: contractAddress, abi, fromBlock } = useContract();
@@ -60,69 +47,27 @@ export function CertificateHistory() {
     // One retry, not TanStack's default three: a failing RPC should surface
     // as a visible error in seconds, not after a silent back-off.
     retry: 1,
-    queryFn: async (): Promise<Row[]> => {
+    queryFn: async (): Promise<HistoryRow[]> => {
       if (!client || !contractAddress) return [];
 
-      // Scan from the deployment block to the head, in chunks the RPC will
-      // accept. Never from genesis, never in one call that grows every day.
-      const head = await client.getBlockNumber();
-      const ranges = blockRanges(fromBlock, head, LOG_CHUNK_SIZE);
-
-      // One range at a time, on purpose. A public endpoint rate-limits by
-      // requests per second, not per hour: a burst of parallel chunks is the
-      // one shape guaranteed to trip it, and a handful of sequential calls
-      // costs a few hundred milliseconds.
-      const issued = [];
-      const revoked = [];
-      for (const range of ranges) {
-        issued.push(
-          ...(await client.getContractEvents({
+      // The scan itself lives in lib/scanHistory, which the scheduled health
+      // probe runs too. Only the chain access differs: wagmi's client here,
+      // a standalone viem client there. Keeping one implementation means the
+      // monitor watches the code this page runs, not a copy of it.
+      const reader: HistoryReader = {
+        getBlockNumber: () => client.getBlockNumber(),
+        getEvents: (eventName, range) =>
+          client.getContractEvents({
             address: contractAddress,
             abi,
-            eventName: "CertificateIssued",
+            eventName,
             ...range,
-          })),
-        );
-        revoked.push(
-          ...(await client.getContractEvents({
-            address: contractAddress,
-            abi,
-            eventName: "CertificateRevoked",
-            ...range,
-          })),
-        );
-      }
+          }),
+        getBlockTimestamp: async (blockNumber) =>
+          (await client.getBlock({ blockNumber })).timestamp,
+      };
 
-      // Join revocations onto issues via the indexed batchKey.
-      const revokeByKey = new Map(
-        revoked.map((log) => [log.args.batchKey, log.args.reason ?? ""]),
-      );
-
-      // Events carry no timestamp — the BLOCK does. Fetch each unique block
-      // once and look the timestamps up.
-      // Block lookups are cheap and few (one per block that issued
-      // something), but they go to the same endpoint: keep them sequential
-      // too rather than reintroduce a burst here.
-      const uniqueBlocks = [...new Set(issued.map((log) => log.blockNumber))];
-      const blocks = [];
-      for (const blockNumber of uniqueBlocks) {
-        blocks.push(await client.getBlock({ blockNumber }));
-      }
-      const timeByBlock = new Map(
-        blocks.map((block) => [block.number, block.timestamp]),
-      );
-
-      return issued
-        .map((log) => ({
-          batchId: log.args.batchId ?? "",
-          docHash: log.args.docHash ?? ("0x" as `0x${string}`),
-          result: Number(log.args.result ?? 0),
-          issuer: log.args.issuer ?? ("0x" as `0x${string}`),
-          issuedAt: timeByBlock.get(log.blockNumber) ?? 0n,
-          revoked: revokeByKey.has(log.args.batchKey),
-          revokeReason: revokeByKey.get(log.args.batchKey),
-        }))
-        .reverse(); // newest first
+      return readHistory(reader, fromBlock);
     },
   });
 
