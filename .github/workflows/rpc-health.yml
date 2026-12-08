@@ -221,6 +221,24 @@ jobs:
         continue-on-error: true
         run: npm run probe
 
+      # The only step that calls a model, and the only one that may fail with
+      # no consequence. The repair has already been chosen and verified by now;
+      # this writes the paragraph a human reads first.
+      #
+      # The secret is passed as env rather than tested in `if:`, because the
+      # `secrets` context is not available in a step condition. The script
+      # checks for it and exits 0 when it is absent, which is also what
+      # happens on a bad key, a retired model or a timeout.
+      - name: Have a model explain the failure in words
+        id: diagnose
+        if: >-
+          steps.dedupe.outputs.skip != 'true' &&
+          steps.repair.outputs.state != 'recovered'
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npx tsx scripts/diagnose-loop.mts
+
       - name: Open a pull request
         id: open_pr
         if: >-
@@ -234,7 +252,7 @@ jobs:
           # The body is rendered to a file by a script, never assembled in the
           # shell: it quotes error text from third-party servers, and that
           # text must not be able to reach a command line.
-          node scripts/render-loop-comment.mjs pr > "$RUNNER_TEMP/pr-body.md"
+          npx tsx scripts/render-loop-comment.mts pr > "$RUNNER_TEMP/pr-body.md"
 
           branch="loop/rpc-health-$(date -u +%Y%m%d-%H%M)"
           git config user.name "github-actions[bot]"
@@ -267,7 +285,7 @@ jobs:
           # No fix is better than a wrong fix shipped quietly. The outage
           # becomes a human's problem, with the evidence attached.
           git checkout -- . || true
-          node scripts/render-loop-comment.mjs issue > "$RUNNER_TEMP/issue-body.md"
+          npx tsx scripts/render-loop-comment.mts issue > "$RUNNER_TEMP/issue-body.md"
           gh issue create \
             --label rpc-health \
             --title "The demo's event history is broken and the loop could not fix it" \
@@ -276,25 +294,37 @@ jobs:
       - name: Record what the run concluded
         if: always() && steps.dedupe.outputs.skip != 'true'
         run: |
-          # What a loop costs is part of operating it. This one costs nothing
-          # to run, so what is worth recording per run is what it concluded --
-          # including "recovered", which opens nothing and would otherwise
-          # leave no trace at all.
+          # What a loop costs is part of operating it, and a free tier is not
+          # an excuse to stop counting -- it is the thing that quietly stops
+          # being free. The only model call in the loop is the written
+          # diagnosis, so its token count goes here, per run, next to what the
+          # run concluded. "recovered" opens nothing and would otherwise leave
+          # no trace at all.
           {
             echo "### RPC health loop"
             echo
             echo "- repair state: \`${{ steps.repair.outputs.state }}\`"
             echo "- edits: \`${{ steps.scope.outputs.state }}\`"
             echo "- types: \`${{ steps.types.outcome }}\`, tests: \`${{ steps.tests.outcome }}\`, re-probe: \`${{ steps.reprobe.outcome }}\`"
-            echo "- model calls: 0 — the repair is a search, not a judgement"
-            echo
+            echo "- repair model calls: 0 — a search with a binary oracle, not a judgement"
             node -e "
               const fs = require('node:fs');
-              let report = {};
-              try { report = JSON.parse(fs.readFileSync('scripts/repair-report.json', 'utf8')); } catch {}
-              const summary = String(report.summary ?? 'The repair wrote no report.')
-                .replace(/\s+/g, ' ')
-                .slice(0, 600);
-              console.log(summary);
+              const read = (path) => {
+                try { return JSON.parse(fs.readFileSync(path, 'utf8')); } catch { return undefined; }
+              };
+              const usage = read('scripts/loop-diagnosis-usage.json');
+              console.log(
+                usage
+                  ? '- diagnosis: ' + usage.model + ', ' + (usage.promptTokenCount ?? '?') +
+                    ' prompt + ' + (usage.candidatesTokenCount ?? '?') + ' output tokens (free tier)'
+                  : '- diagnosis: not written (no key, or the call failed) — the loop does not depend on it',
+              );
+              console.log();
+              const report = read('scripts/repair-report.json') ?? {};
+              console.log(
+                String(report.summary ?? 'The repair wrote no report.')
+                  .replace(/\s+/g, ' ')
+                  .slice(0, 600),
+              );
             "
           } >> "$GITHUB_STEP_SUMMARY"

@@ -58,3 +58,5 @@ next-env.d.ts
 # Local study note, in Italian: notes for me, not part of the project
 /NOTE-loop-rpc.it.md
 /scripts/probe-failure.json
+/scripts/loop-diagnosis.md
+/scripts/loop-diagnosis-usage.json
