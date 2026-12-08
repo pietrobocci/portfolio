@@ -9,7 +9,9 @@
     "lint": "eslint",
     "test": "vitest run",
     "probe": "tsx scripts/probe-rpc.mts",
-    "probe:baseline": "tsx scripts/probe-rpc.mts --write-baseline"
+    "probe:baseline": "tsx scripts/probe-rpc.mts --write-baseline",
+    "repair": "tsx scripts/repair-rpc.mts",
+    "repair:dry": "tsx scripts/repair-rpc.mts --dry-run"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.102.8",

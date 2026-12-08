@@ -13,6 +13,6 @@ export default defineConfig({
   test: {
     // Node 22 provides File and crypto.subtle, so the pure logic needs no DOM.
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

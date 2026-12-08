@@ -51,3 +51,6 @@ next-env.d.ts
 /.claude/settings.json
 /.claude/skills/
 /.claude/CLAUDE.md
+
+# Repair output: regenerated on every run, never reviewed as a diff
+/scripts/repair-report.json
