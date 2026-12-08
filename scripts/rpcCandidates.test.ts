@@ -29,6 +29,7 @@ function report(overrides: Partial<EndpointReport> = {}): EndpointReport {
     provider: "Example",
     url: "https://example.invalid",
     ok: true,
+    reachable: true,
     issued: 2,
     revoked: 0,
     rangeCount: 2,
@@ -104,6 +105,51 @@ describe("the order it writes", () => {
       "https://fallback.invalid",
       "https://old.invalid",
     ]);
+  });
+
+  // What the first fire drill found. The rule used to be "never remove an
+  // endpoint", justified by a fallback still answering plain reads -- which a
+  // host that does not resolve does not do. The repair left a dead endpoint
+  // in the list, where every page load would have waited on it.
+  it("drops a fallback that answered nothing at all", () => {
+    const order = nextEndpointOrder(
+      [{ provider: "Dead", url: "https://dead.invalid" }, ...current],
+      current[0],
+      [
+        report({ provider: "Dead", url: "https://dead.invalid", ok: false, reachable: false }),
+        report({ provider: "Old", url: "https://old.invalid" }),
+      ],
+    );
+    expect(order.map((endpoint) => endpoint.url)).not.toContain("https://dead.invalid");
+    expect(order.map((endpoint) => endpoint.url)).toEqual([
+      "https://old.invalid",
+      "https://fallback.invalid",
+    ]);
+  });
+
+  // PublicNode's exact situation: it answers eth_blockNumber and refuses log
+  // history. The rest of the demo reads contract storage through it.
+  it("keeps a fallback that answers but cannot serve the history", () => {
+    const order = nextEndpointOrder(current, current[0], [
+      report({ provider: "Old", url: "https://old.invalid" }),
+      report({
+        provider: "Fallback",
+        url: "https://fallback.invalid",
+        ok: false,
+        reachable: true,
+        issued: 0,
+      }),
+    ]);
+    expect(order.map((endpoint) => endpoint.url)).toContain("https://fallback.invalid");
+  });
+
+  it("keeps an endpoint the sweep never reached, because silence is not evidence", () => {
+    // The sweep stops at the first passer, so the second entry was never
+    // tried and nothing is known about it.
+    const order = nextEndpointOrder(current, current[0], [
+      report({ provider: "Old", url: "https://old.invalid" }),
+    ]);
+    expect(order.map((endpoint) => endpoint.url)).toContain("https://fallback.invalid");
   });
 });
 

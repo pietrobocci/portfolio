@@ -80,21 +80,40 @@ export function chooseWinner(
 }
 
 /**
- * Puts the winner first and keeps every endpoint that was already pinned.
+ * Puts the winner first and keeps the fallbacks that are still worth having.
  *
- * Nothing is dropped. A fallback that cannot serve log history can still
- * answer the plain reads the rest of the demo makes, and removing it would be
- * a second change for a human to judge on top of the one being proposed.
+ * An endpoint that answered a plain read but could not serve log history is
+ * kept: the rest of the demo reads contract storage through it, which is
+ * PublicNode's exact situation. An endpoint that answered **nothing** is
+ * dropped, because keeping it only means every page load waits on a host that
+ * is not there.
+ *
+ * The first fire drill is why this distinction exists. The rule used to be
+ * "never remove an endpoint", justified by the first case; the drill pinned a
+ * dead host, and the repair dutifully left it in the list behind the working
+ * one. The justification did not cover the second case.
+ *
+ * An endpoint the sweep never reached is kept. The sweep stops at the first
+ * passer, so "not probed" says nothing at all about an endpoint, and silence
+ * is not evidence.
  *
  * @param current Endpoints as currently pinned, in order.
  * @param winner The endpoint that is to be tried first.
+ * @param probed What the sweep learned, for the endpoints it actually tried.
  * @returns The new order, winner first, no duplicates.
  */
 export function nextEndpointOrder(
   current: readonly Endpoint[],
   winner: Endpoint,
+  probed: readonly EndpointReport[] = [],
 ): Endpoint[] {
-  const rest = current.filter((endpoint) => endpoint.url !== winner.url);
+  const unreachable = new Set(
+    probed.filter((report) => !report.reachable).map((report) => report.url),
+  );
+
+  const rest = current.filter(
+    (endpoint) => endpoint.url !== winner.url && !unreachable.has(endpoint.url),
+  );
   return [{ provider: winner.provider, url: winner.url }, ...rest];
 }
 

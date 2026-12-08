@@ -125,9 +125,19 @@ loop would open a pull request that fails its own self-check.
   caused by scanning in small parallel chunks, and a smaller chunk fails that
   test. A repair that cannot pass the project's own tests is not a repair, so
   a range cap becomes an issue for a human rather than a silent regression.
-- **It never removes an endpoint.** A fallback that cannot serve log history
-  still answers the plain reads the rest of the demo makes, and dropping one
-  would be a second decision stacked on the one being proposed.
+- **It removes an endpoint only when that endpoint answered nothing.** A
+  fallback that answers `eth_blockNumber` and refuses log history is kept —
+  the rest of the demo reads contract storage through it, which is
+  PublicNode's exact situation. A host that does not resolve is dropped,
+  because keeping it only means every page load waits on it first. An
+  endpoint the sweep never reached is kept: the sweep stops at the first
+  passer, so silence about an endpoint is not evidence against it.
+
+  The rule used to be "never remove an endpoint", justified by the first case
+  alone. The second fire drill pinned a dead host, and the repair dutifully
+  promoted the working endpoint and left the dead one in the list behind it.
+  Telling the two apart needs a signal the probe was not recording, so
+  `EndpointReport` now carries `reachable` as well as `ok`.
 - **It never edits `scanHistory.ts`.** The allowlist is
   `lib/rpc.ts` and `src/content/privacy.ts`, and nothing else.
 

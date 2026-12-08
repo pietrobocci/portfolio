@@ -69,6 +69,44 @@ const probe = {
 };
 const repair = readReport("scripts/repair-report.json");
 
+/**
+ * The checks the workflow ran, and how each came out.
+ *
+ * Read from the environment rather than listed here. The first version named
+ * the commands in this file, the workflow's type check later became a build,
+ * and the pull request went on advertising `npx tsc --noEmit` — two copies of
+ * one truth, which is the thing the rest of this loop is built to avoid.
+ *
+ * @returns Markdown table rows, including the header.
+ */
+function checkTable(): string[] {
+  const checks: [string, string][] = [
+    ["allowlist", process.env.SCOPE_STATE ?? "unknown"],
+    ["`npm run build`", process.env.CHECK_BUILD ?? "unknown"],
+    ["`npm test`", process.env.CHECK_TESTS ?? "unknown"],
+    ["`npm run probe`, against the live endpoints", process.env.CHECK_REPROBE ?? "unknown"],
+  ];
+
+  return [
+    "| Check | Outcome |",
+    "| --- | --- |",
+    ...checks.map(([name, outcome]) => `| ${name} | \`${cell(clip(outcome))}\` |`),
+  ];
+}
+
+/** Checks the workflow reported as failed, by name. */
+function failedChecks(): string[] {
+  const named: [string, string | undefined][] = [
+    ["allowlist", process.env.SCOPE_STATE],
+    ["build", process.env.CHECK_BUILD],
+    ["tests", process.env.CHECK_TESTS],
+    ["re-probe", process.env.CHECK_REPROBE],
+  ];
+  return named
+    .filter(([, outcome]) => outcome === "failure")
+    .map(([name]) => name);
+}
+
 const lines: string[] = [];
 
 if (KIND === "pr") {
@@ -80,12 +118,10 @@ if (KIND === "pr") {
     "",
     `**What it did** — ${clip(repair.summary, MAX_SUMMARY)}`,
     "",
-    "**Checks that ran after the edit, as workflow steps**",
+    "**Checks that ran after the edit**, as workflow steps rather than on the",
+    "repair's own word for it:",
     "",
-    "- `npx tsc --noEmit` — the repair rewrites TypeScript source.",
-    "- `npm test` — including the request-count test that pins the fix for an",
-    "  earlier burst of HTTP 429.",
-    "- `npm run probe` — against the live endpoints, through the newly pinned one.",
+    ...checkTable(),
     "",
     "**Check before merging**",
     "",
@@ -101,13 +137,7 @@ if (KIND === "pr") {
   // Which check stopped it is the whole point of the issue. Without it the
   // reader has a failure and no idea whether the endpoints are the problem or
   // the repair is -- which is exactly the hole the first fire drill found.
-  const checks: [string, string][] = [
-    ["allowlist", process.env.SCOPE_STATE ?? "unknown"],
-    ["build and types", process.env.CHECK_BUILD ?? "unknown"],
-    ["tests", process.env.CHECK_TESTS ?? "unknown"],
-    ["re-probe", process.env.CHECK_REPROBE ?? "unknown"],
-  ];
-  const stopped = checks.filter(([, outcome]) => outcome === "failure");
+  const stopped = failedChecks();
 
   lines.push(
     "The scheduled probe failed and the repair did not produce a change that",
@@ -118,12 +148,10 @@ if (KIND === "pr") {
     clip(repair.summary, MAX_SUMMARY) || "The repair wrote no report.",
     "",
     stopped.length > 0
-      ? `**What stopped it** — the ${stopped.map(([name]) => name).join(" and ")} check failed.`
+      ? `**What stopped it** — the ${stopped.join(" and ")} check failed.`
       : "**What stopped it** — the repair produced no usable change.",
     "",
-    "| Check | Outcome |",
-    "| --- | --- |",
-    ...checks.map(([name, outcome]) => `| ${name} | \`${cell(clip(outcome))}\` |`),
+    ...checkTable(),
   );
 
   const runUrl = process.env.RUN_URL;

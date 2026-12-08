@@ -253,6 +253,15 @@ jobs:
           steps.reprobe.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The body lists the checks that ran, taking their names and
+          # outcomes from here rather than hard-coding them. The first drill
+          # shipped a pull request still advertising `npx tsc --noEmit` after
+          # the workflow step had become a build: two copies of one truth.
+          SCOPE_STATE: ${{ steps.scope.outputs.state }}
+          CHECK_BUILD: ${{ steps.build.outcome }}
+          CHECK_TESTS: ${{ steps.tests.outcome }}
+          CHECK_REPROBE: ${{ steps.reprobe.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # The body is rendered to a file by a script, never assembled in the
           # shell: it quotes error text from third-party servers, and that

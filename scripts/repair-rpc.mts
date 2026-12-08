@@ -255,7 +255,7 @@ async function main(): Promise<number> {
     );
   }
 
-  const order_ = nextEndpointOrder(current, winner);
+  const order_ = nextEndpointOrder(current, winner, attempts);
   const today = new Date().toISOString().slice(0, 10);
 
   if (dryRun) {

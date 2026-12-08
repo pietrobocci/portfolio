@@ -63,6 +63,20 @@ export type EndpointReport = {
   provider: string;
   url: string;
   ok: boolean;
+  /**
+   * Whether the endpoint answered a plain read at all.
+   *
+   * `ok` is false for two situations that need different treatment. An
+   * endpoint can answer `eth_blockNumber` happily and still refuse log
+   * history, which is PublicNode's state and the reason it stays pinned as a
+   * fallback: the rest of the demo reads contract storage through it. An
+   * endpoint whose host does not resolve answers nothing, and keeping it as a
+   * fallback only means every page load waits on it first.
+   *
+   * The first fire drill made the difference concrete: the repair promoted a
+   * working endpoint and left a dead one in the list behind it.
+   */
+  reachable: boolean;
   issued: number;
   revoked: number;
   rangeCount: number;
@@ -200,12 +214,26 @@ export async function probeEndpoint(
   const backoffMs = budget.backoffMs ?? BACKOFF_MS;
 
   const started = Date.now();
+  const reader = readerFor(endpoint.url, address, requestTimeoutMs);
   let lastError = "";
+  let reachable = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
+      // A plain read first, so a failure can be told apart afterwards: an
+      // endpoint that answers this but not eth_getLogs is still useful to the
+      // rest of the demo, and one that answers nothing is not. It costs one
+      // eth_blockNumber, and the scan makes the same call again -- worth it
+      // for a distinction the repair needs and cannot recover later.
+      await withDeadline(
+        reader.getBlockNumber(),
+        requestTimeoutMs,
+        `head read from ${endpoint.provider}`,
+      );
+      reachable = true;
+
       const scan = await withDeadline(
-        scanEvents(readerFor(endpoint.url, address, requestTimeoutMs), fromBlock),
+        scanEvents(reader, fromBlock),
         scanDeadlineMs,
         `scan through ${endpoint.provider}`,
       );
@@ -213,6 +241,7 @@ export async function probeEndpoint(
         provider: endpoint.provider,
         url: endpoint.url,
         ok: true,
+        reachable: true,
         issued: scan.issued.length,
         revoked: scan.revoked.length,
         rangeCount: scan.rangeCount,
@@ -229,6 +258,7 @@ export async function probeEndpoint(
     provider: endpoint.provider,
     url: endpoint.url,
     ok: false,
+    reachable,
     issued: 0,
     revoked: 0,
     rangeCount: 0,
