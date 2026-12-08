@@ -128,6 +128,20 @@ describe("the edit it makes to rpc.ts", () => {
     expect(() => applyEndpointsRegion(source, "")).toThrow(/exactly one/);
   });
 
+  // core.autocrlf is on by default on Windows and there is no .gitattributes,
+  // so this file is LF in CI and CRLF in a fresh checkout here. A rewrite that
+  // assumed LF would be green on Linux and produce a mixed-ending file, plus a
+  // stray blank line, on the machine it was written on.
+  it("keeps the line endings the file already had", () => {
+    const lf = readFileSync(RPC_PATH, "utf8").replace(/\r\n/g, "\n");
+    const crlf = lf.replace(/\n/g, "\r\n");
+    const region = renderEndpointsRegion([...SEPOLIA_RPC_ENDPOINTS]);
+
+    expect(applyEndpointsRegion(lf, region)).toBe(lf);
+    expect(applyEndpointsRegion(crlf, region)).toBe(crlf);
+    expect(applyEndpointsRegion(crlf, region)).not.toContain("\n\r\n\r\n");
+  });
+
   it("leaves everything outside the region alone", () => {
     const source = readFileSync(RPC_PATH, "utf8");
     const swapped = applyEndpointsRegion(

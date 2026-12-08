@@ -133,9 +133,15 @@ export function renderEndpointsRegion(endpoints: readonly Endpoint[]): string {
  * that a reviewer can see at a glance that the surrounding prose, the exports
  * and the comments were not touched.
  *
+ * The region is re-ended to match the file it is going into. `core.autocrlf`
+ * is on by default on Windows and this repository has no `.gitattributes`, so
+ * the same file is LF in CI and CRLF in a fresh checkout on the author's
+ * machine. A rewrite that hard-coded LF would pass every check on Linux and
+ * produce a mixed-ending file, and a failing test, on Windows.
+ *
  * @param source Current contents of rpc.ts.
  * @param region Replacement region, from {@link renderEndpointsRegion}.
- * @returns The rewritten source.
+ * @returns The rewritten source, with the line endings the source had.
  * @throws Error The markers are missing, or out of order, or appear twice.
  */
 export function applyEndpointsRegion(source: string, region: string): string {
@@ -149,12 +155,17 @@ export function applyEndpointsRegion(source: string, region: string): string {
   }
 
   const from = source.indexOf(REGION_START);
-  const to = source.indexOf(REGION_END) + REGION_END.length + 1;
-  if (to <= from) {
+  const endsAt = source.indexOf(REGION_END) + REGION_END.length;
+  if (endsAt <= from) {
     throw new Error(`${REGION_END} comes before ${REGION_START} in rpc.ts.`);
   }
 
-  return source.slice(0, from) + region + source.slice(to);
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const reEnded = region.replace(/\r\n/g, "\n").split("\n").join(eol);
+  // The region carries its own trailing newline, so the old one goes with it.
+  const after = source.slice(endsAt).replace(/^\r?\n/, "");
+
+  return source.slice(0, from) + reEnded + after;
 }
 
 /**
