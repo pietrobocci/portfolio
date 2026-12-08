@@ -60,3 +60,6 @@ next-env.d.ts
 /scripts/probe-failure.json
 /scripts/loop-diagnosis.md
 /scripts/loop-diagnosis-usage.json
+
+# Job application draft, local only: not part of the project
+/APPLY-searchapi.it.md
