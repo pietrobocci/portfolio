@@ -54,3 +54,6 @@ next-env.d.ts
 
 # Repair output: regenerated on every run, never reviewed as a diff
 /scripts/repair-report.json
+
+# Local study note, in Italian: notes for me, not part of the project
+/NOTE-loop-rpc.it.md
