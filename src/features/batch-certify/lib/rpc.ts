@@ -24,6 +24,7 @@
 // provider names out of the region, because a swap would make them false.
 // <endpoints>
 export const SEPOLIA_RPC_ENDPOINTS = [
+  { provider: "Fire drill (dead endpoint)", url: "https://rpc.fire-drill.invalid" },
   { provider: "Tenderly", url: "https://gateway.tenderly.co/public/sepolia" },
   { provider: "PublicNode", url: "https://ethereum-sepolia-rpc.publicnode.com" },
 ] as const;
