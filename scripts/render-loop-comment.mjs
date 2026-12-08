@@ -54,7 +54,13 @@ function cell(value) {
   return value.split("|").join("&#124;");
 }
 
-const probe = readReport("scripts/probe-report.json");
+// probe-failure.json is the report from the run that FAILED, copied aside
+// before the self-check re-ran the probe and overwrote probe-report.json.
+// Falling back to the live report keeps `npm`-less local use working.
+const probe = {
+  ...readReport("scripts/probe-report.json"),
+  ...readReport("scripts/probe-failure.json"),
+};
 const repair = readReport("scripts/repair-report.json");
 
 const lines = [];

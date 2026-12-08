@@ -9,9 +9,9 @@
 # history panel just went empty, and nobody noticed until the page was opened
 # by hand. A recruiter would have seen it before I did.
 #
-# Why no model: the repair is a search over a list of a dozen endpoints with a
-# binary oracle -- run the demo's own scan through an endpoint and see whether
-# it serves at least as many events as the recorded baseline. A loop body does
+# Why no model: the repair is a search over a list of nine candidate endpoints
+# with a binary oracle -- run the demo's own scan through an endpoint and see
+# whether it serves as many events as the recorded baseline. A loop body does
 # that faster than a model would, for nothing, and cannot invent an endpoint
 # that does not exist. The first version of this workflow called a coding
 # agent; it was designed that way and the model was taken out before the loop
@@ -150,6 +150,16 @@ jobs:
           name: probe-report
           path: scripts
 
+      - name: Keep what the probe saw out of the re-probe's way
+        if: steps.dedupe.outputs.skip != 'true'
+        # The self-check re-runs the probe, which overwrites probe-report.json.
+        # Without this copy the pull request body would quote the healthy
+        # re-probe and the original failure would vanish from the record.
+        run: |
+          if [ -f scripts/probe-report.json ]; then
+            cp scripts/probe-report.json scripts/probe-failure.json
+          fi
+
       - name: Search for an endpoint that can serve the history
         id: repair
         if: steps.dedupe.outputs.skip != 'true'
@@ -230,7 +240,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git add -A
+          # The allowlist step runs `git diff`, which says nothing about
+          # untracked files, and the checks that follow it could leave some
+          # behind. Naming the two files the repair is allowed to write means
+          # the commit cannot carry anything the allowlist never saw.
+          git add src/features/batch-certify/lib/rpc.ts src/content/privacy.ts
           git commit -m "Repin the demo's event history endpoint"
           git push origin "$branch"
           gh pr create \
