@@ -179,13 +179,17 @@ written and no issue opened. An honest partial answer beats a silent death.
 
 ## The self-check
 
-`npx tsc --noEmit`, `npm test` and `npm run probe` run again after the repair,
+`npm run build`, `npm test` and `npm run probe` run again after the repair,
 as workflow steps. Green opens a pull request; red discards the change and
-opens an issue. The type check is there because the repair rewrites TypeScript
-source, which is exactly the kind of edit that type-checks in the author's head
-and not in the compiler.
+opens an issue.
 
-The repair's own account of whether it worked is not part of this decision.
+It is `npm run build` and not a bare `npx tsc --noEmit`, and the first fire
+drill is why. Next generates types into `.next/types`, so a bare type check
+on a fresh checkout fails on `LayoutProps` in `app/layout.tsx` and can never
+pass in CI. It passed locally only because `.next` happened to be there. The
+build is the project’s real type gate and catches a broken build as well.
+
+The repair’s own account of whether it worked is not part of this decision.
 
 A pull request opened with `GITHUB_TOKEN` does not trigger other workflows, so
 these in-job checks are the only ones that run. The pull request body points
@@ -287,6 +291,8 @@ running and reporting; only the repair stops.
   one. If every public endpoint has pruned the deployment block, the correct
   outcome is the issue, not a pull request — and that outcome is likely enough
   that it is a designed state rather than an edge case.
-- The `repaired` path has been verified by unit tests against the real source
-  files, and the `no-candidate` path by a full sweep. A `repaired` run has not
-  yet been observed end to end against a live outage.
+- The loop has been drilled: a dead endpoint was pinned on a branch, the
+  workflow dispatched against it, and the repair found a working endpoint
+  and repinned it. The first drill then stopped at the self-check, because
+  the self-check itself was wrong -- which is the outcome a self-check is
+  for. Nothing was committed and an issue was opened.

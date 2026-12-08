@@ -12,6 +12,14 @@
 
 /** Longest single piece of third-party text kept, in characters. */
 export const MAX_FIELD = 300;
+/**
+ * Longest summary kept, in characters.
+ *
+ * Longer than {@link MAX_FIELD} because the repair writes its own summary:
+ * it is ours, it is the first thing a reader needs, and clipping it at the
+ * length meant for a stranger server cut it off mid-word.
+ */
+export const MAX_SUMMARY = 900;
 /** Longest model-written diagnosis kept, in characters. */
 export const MAX_DIAGNOSIS = 1_200;
 
@@ -23,12 +31,13 @@ export const MAX_DIAGNOSIS = 1_200;
  * instructions, into either.
  *
  * @param value Text from a third-party server.
- * @returns One line, at most {@link MAX_FIELD} characters.
+ * @param max Longest result kept; defaults to {@link MAX_FIELD}.
+ * @returns One line, at most `max` characters.
  */
-export function clip(value: unknown): string {
+export function clip(value: unknown, max: number = MAX_FIELD): string {
   return String(value ?? "")
     .replace(/\s+/g, " ")
-    .slice(0, MAX_FIELD);
+    .slice(0, max);
 }
 
 /**

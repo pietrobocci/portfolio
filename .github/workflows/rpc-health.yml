@@ -202,12 +202,17 @@ jobs:
 
       # The self-check. Workflow steps, not the repair's own report: a loop
       # that grades its own homework is not a loop.
-      - name: Check the fix -- types
+      - name: Check the fix -- build and types
         if: steps.scope.outputs.state == 'in-scope'
-        id: types
+        id: build
         continue-on-error: true
-        # The repair rewrites TypeScript source, so this is not ceremony.
-        run: npx tsc --noEmit
+        # `npm run build`, not a bare `npx tsc --noEmit`. The first fire drill
+        # found out why: Next generates types into .next/types, so a bare type
+        # check on a fresh checkout fails on `LayoutProps` in app/layout.tsx
+        # and can never pass in CI. It passed locally only because .next
+        # happened to exist. The build is the project's real type gate, and it
+        # catches a broken build as well.
+        run: npm run build
 
       - name: Check the fix -- tests
         if: steps.scope.outputs.state == 'in-scope'
@@ -243,7 +248,7 @@ jobs:
         id: open_pr
         if: >-
           steps.scope.outputs.state == 'in-scope' &&
-          steps.types.outcome == 'success' &&
+          steps.build.outcome == 'success' &&
           steps.tests.outcome == 'success' &&
           steps.reprobe.outcome == 'success'
         env:
@@ -276,11 +281,19 @@ jobs:
           steps.repair.outputs.state != 'recovered' &&
           (steps.scope.outputs.state == 'no-change' ||
            steps.scope.outputs.state == 'out-of-scope' ||
-           steps.types.outcome == 'failure' ||
+           steps.build.outcome == 'failure' ||
            steps.tests.outcome == 'failure' ||
            steps.reprobe.outcome == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Which check failed is the point of the issue. The first fire drill
+          # opened one that said only "repaired", leaving the reader unable to
+          # tell whether the endpoints or the repair were at fault.
+          SCOPE_STATE: ${{ steps.scope.outputs.state }}
+          CHECK_BUILD: ${{ steps.build.outcome }}
+          CHECK_TESTS: ${{ steps.tests.outcome }}
+          CHECK_REPROBE: ${{ steps.reprobe.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           # No fix is better than a wrong fix shipped quietly. The outage
           # becomes a human's problem, with the evidence attached.
@@ -305,7 +318,7 @@ jobs:
             echo
             echo "- repair state: \`${{ steps.repair.outputs.state }}\`"
             echo "- edits: \`${{ steps.scope.outputs.state }}\`"
-            echo "- types: \`${{ steps.types.outcome }}\`, tests: \`${{ steps.tests.outcome }}\`, re-probe: \`${{ steps.reprobe.outcome }}\`"
+            echo "- build: \`${{ steps.build.outcome }}\`, tests: \`${{ steps.tests.outcome }}\`, re-probe: \`${{ steps.reprobe.outcome }}\`"
             echo "- repair model calls: 0 — a search with a binary oracle, not a judgement"
             node -e "
               const fs = require('node:fs');

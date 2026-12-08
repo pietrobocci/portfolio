@@ -77,7 +77,7 @@ Public RPC endpoints prune old logs, cap block ranges and rate-limit, and
 when they do the history panel goes empty rather than erroring. A scheduled
 workflow checks it every six hours. When it breaks, the same workflow walks
 a list of candidate endpoints, repins the first one that can still serve the
-history, verifies that fix with the type check, the tests and a fresh probe,
+history, verifies that fix with the build, the tests and a fresh probe,
 and opens a pull request for a human to merge. If nothing can serve it, it
 opens an issue instead.
 

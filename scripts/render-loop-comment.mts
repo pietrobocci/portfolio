@@ -13,7 +13,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { cell, clip, defuseMentions } from "./loopText";
+import { MAX_SUMMARY, cell, clip, defuseMentions } from "./loopText";
 
 const KIND = process.argv[2];
 
@@ -78,7 +78,7 @@ if (KIND === "pr") {
     "endpoint: the repair walks a candidate list and keeps the first one that",
     "serves at least as many events as the recorded baseline.",
     "",
-    `**What it did** — ${clip(repair.summary)}`,
+    `**What it did** — ${clip(repair.summary, MAX_SUMMARY)}`,
     "",
     "**Checks that ran after the edit, as workflow steps**",
     "",
@@ -98,14 +98,38 @@ if (KIND === "pr") {
     "  job's own checks are the only ones that ran.",
   );
 } else {
+  // Which check stopped it is the whole point of the issue. Without it the
+  // reader has a failure and no idea whether the endpoints are the problem or
+  // the repair is -- which is exactly the hole the first fire drill found.
+  const checks: [string, string][] = [
+    ["allowlist", process.env.SCOPE_STATE ?? "unknown"],
+    ["build and types", process.env.CHECK_BUILD ?? "unknown"],
+    ["tests", process.env.CHECK_TESTS ?? "unknown"],
+    ["re-probe", process.env.CHECK_REPROBE ?? "unknown"],
+  ];
+  const stopped = checks.filter(([, outcome]) => outcome === "failure");
+
   lines.push(
     "The scheduled probe failed and the repair did not produce a change that",
     "passed its own checks. Nothing was committed.",
     "",
-    `**Where it stopped** — \`${clip(repair.state) || "repair did not run"}\``,
+    `**What the repair concluded** — \`${clip(repair.state) || "it did not run"}\``,
     "",
-    clip(repair.summary) || "The repair wrote no report.",
+    clip(repair.summary, MAX_SUMMARY) || "The repair wrote no report.",
+    "",
+    stopped.length > 0
+      ? `**What stopped it** — the ${stopped.map(([name]) => name).join(" and ")} check failed.`
+      : "**What stopped it** — the repair produced no usable change.",
+    "",
+    "| Check | Outcome |",
+    "| --- | --- |",
+    ...checks.map(([name, outcome]) => `| ${name} | \`${cell(clip(outcome))}\` |`),
   );
+
+  const runUrl = process.env.RUN_URL;
+  if (runUrl) {
+    lines.push("", `The failing step's output is in the run log: ${runUrl}`);
+  }
 }
 
 const failures = Array.isArray(probe.failures) ? probe.failures : [];
