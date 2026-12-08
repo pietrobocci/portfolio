@@ -1,8 +1,8 @@
 // Health probe for the batch-certify demo's event history.
 //
 // Runs on a schedule in CI, with no model involved. It is the cheap half of
-// the loop: it decides whether something is wrong, and only then is an agent
-// woken up.
+// the loop: it decides whether something is wrong, and only then is the
+// repair woken up.
 //
 // What it checks, and why that and not "did the request error":
 //
@@ -18,151 +18,28 @@
 // itself from the app, so changing rpc.ts changes exactly what gets probed.
 //
 // Usage:
-//   tsx scripts/probe-rpc.mts                 # check, exit non-zero on failure
+//   tsx scripts/probe-rpc.mts                  # check, exit non-zero on failure
 //   tsx scripts/probe-rpc.mts --write-baseline # record today's counts
 //   tsx scripts/probe-rpc.mts --json           # machine-readable report only
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createPublicClient, http } from "viem";
-import { sepolia } from "viem/chains";
-
-import { contractAbi } from "../src/features/batch-certify/abi";
 import {
   SEPOLIA_CHAIN_ID,
   deploymentFor,
 } from "../src/features/batch-certify/lib/deployments";
 import { SEPOLIA_RPC_ENDPOINTS } from "../src/features/batch-certify/lib/rpc";
 import {
-  scanEvents,
-  type HistoryReader,
-} from "../src/features/batch-certify/lib/scanHistory";
+  BASELINE_PATH,
+  probeEndpoint,
+  readBaseline,
+  type Baseline,
+  type EndpointReport,
+} from "./rpcProbe";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BASELINE_PATH = join(HERE, "rpc-baseline.json");
-
-/** Attempts per endpoint before it is called broken. */
-const MAX_ATTEMPTS = 3;
-/** Delay before the first retry, in milliseconds; doubles each attempt. */
-const BACKOFF_MS = 4_000;
-/** Per-endpoint budget for the whole scan, in milliseconds. */
-const TIMEOUT_MS = 90_000;
-
-/** Counts recorded by a known-good run, per provider. */
-type Baseline = {
-  recordedAt: string;
-  /** Lowest event counts every provider must still be able to serve. */
-  issued: number;
-  revoked: number;
-};
-
-/** What one endpoint did when probed. */
-type EndpointReport = {
-  provider: string;
-  url: string;
-  ok: boolean;
-  issued: number;
-  revoked: number;
-  rangeCount: number;
-  attempts: number;
-  elapsedMs: number;
-  /** Failure text, truncated: it is third-party output, not ours. */
-  error?: string;
-};
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Shortens third-party error text to a single bounded line.
- *
- * The probe's output is fed to an agent prompt and published in a public
- * CI log, so an endpoint must not be able to inject a wall of text, or
- * instructions, into either.
- */
-function briefError(cause: unknown): string {
-  const text = cause instanceof Error ? cause.message : String(cause);
-  return text.replace(/\s+/g, " ").slice(0, 300);
-}
-
-/** Chain access for one endpoint, in the shape the shared scan expects. */
-function readerFor(url: string, address: `0x${string}`): HistoryReader {
-  const client = createPublicClient({
-    chain: sepolia,
-    transport: http(url, { timeout: TIMEOUT_MS, retryCount: 0 }),
-  });
-
-  return {
-    getBlockNumber: () => client.getBlockNumber(),
-    getEvents: (eventName, range) =>
-      client.getContractEvents({
-        address,
-        abi: contractAbi,
-        eventName,
-        ...range,
-      }),
-    getBlockTimestamp: async (blockNumber) =>
-      (await client.getBlock({ blockNumber })).timestamp,
-  };
-}
-
-/**
- * Scans one endpoint, retrying transient failures.
- *
- * Retries exist because CI runners share outbound IPs with every other job
- * on the platform: a single HTTP 429 says more about the neighbours than
- * about the endpoint. A provider is only reported broken after it has failed
- * {@link MAX_ATTEMPTS} times with growing gaps between tries.
- */
-async function probeEndpoint(
-  provider: string,
-  url: string,
-  address: `0x${string}`,
-  fromBlock: bigint,
-): Promise<EndpointReport> {
-  const started = Date.now();
-  let lastError = "";
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    try {
-      const scan = await scanEvents(readerFor(url, address), fromBlock);
-      return {
-        provider,
-        url,
-        ok: true,
-        issued: scan.issued.length,
-        revoked: scan.revoked.length,
-        rangeCount: scan.rangeCount,
-        attempts: attempt,
-        elapsedMs: Date.now() - started,
-      };
-    } catch (cause) {
-      lastError = briefError(cause);
-      if (attempt < MAX_ATTEMPTS) await sleep(BACKOFF_MS * 2 ** (attempt - 1));
-    }
-  }
-
-  return {
-    provider,
-    url,
-    ok: false,
-    issued: 0,
-    revoked: 0,
-    rangeCount: 0,
-    attempts: MAX_ATTEMPTS,
-    elapsedMs: Date.now() - started,
-    error: lastError,
-  };
-}
-
-function readBaseline(): Baseline | undefined {
-  try {
-    return JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Baseline;
-  } catch {
-    return undefined;
-  }
-}
 
 async function main(): Promise<number> {
   const writeBaseline = process.argv.includes("--write-baseline");
@@ -183,8 +60,7 @@ async function main(): Promise<number> {
   const reports: EndpointReport[] = [];
   for (const endpoint of SEPOLIA_RPC_ENDPOINTS) {
     const report = await probeEndpoint(
-      endpoint.provider,
-      endpoint.url,
+      endpoint,
       deployment.address,
       deployment.fromBlock,
     );
@@ -240,9 +116,9 @@ async function main(): Promise<number> {
 
   // Fallbacks are reported, never escalated. PublicNode has pruned the
   // deployment block and cannot serve log history at all -- that is a known,
-  // accepted state, documented in rpc.ts, and it is why Tenderly is pinned
-  // first. Failing the run on it would mean an alarm that is permanently on,
-  // which is the fastest way to teach everyone to ignore the alarm.
+  // accepted state, documented in rpc.ts, and it is why it sits second rather
+  // than first. Failing the run on it would mean an alarm that is permanently
+  // on, which is the fastest way to teach everyone to ignore the alarm.
   const warnings = fallbacks
     .filter((report) => !report.ok || report.issued < baseline.issued)
     .map(
