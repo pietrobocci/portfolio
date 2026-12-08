@@ -250,6 +250,26 @@ pinned order. The repair moves its `lastUpdated` date; whether the new
 provider is acceptable is a judgement, not a build failure, and it is the
 reason the merge stays manual.
 
+## What it needs from the repository
+
+One setting, and it is not something a workflow can grant itself:
+
+> Settings → Actions → General → Workflow permissions →
+> **Allow GitHub Actions to create and approve pull requests**
+
+The job asks for `pull-requests: write`, which overrides the repository's
+default token permissions, but that toggle is separate and sits above it.
+Without it the repair runs, verifies its fix, and then fails at `gh pr create`
+with "GitHub Actions is not permitted to create or approve pull requests" —
+having done all the work and published none of it. Check it with:
+
+```bash
+gh api repos/OWNER/REPO/actions/permissions/workflow
+```
+
+Nothing else is required. `GEMINI_API_KEY` is optional, and `LOOP_ENABLED`
+only has to exist when the loop is being switched off.
+
 ## Turning it off
 
 Set the repository variable `LOOP_ENABLED` to `false`
