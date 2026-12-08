@@ -36,6 +36,18 @@ The judgement that is actually left over — may a new third party receive
 visitors' IP addresses — is not a judgement a model should make unsupervised
 either. It belongs to the human who merges, which is where it already was.
 
+There is one model call left, and it is deliberately the only one. Turning
+nine endpoint failures into a paragraph a maintainer can act on *is* a
+language task, so `scripts/diagnose-loop.mts` asks Gemini's free tier — the
+same tier the site's assistant runs on — for a reading of the evidence, and
+the comment body labels it as exactly that. Three properties keep it from
+being a liability: nothing depends on it, because the repair has already been
+chosen and verified by the time it runs; it costs nothing; and it cannot fail
+the loop, because a missing key, a retired model or a timeout all end in the
+section simply not appearing. Its token count goes in the job summary, per
+run, because a free tier is not a reason to stop counting — it is the thing
+that quietly stops being free.
+
 Being honest about what this claim is worth: the model version was designed
 and written, not operated. It never ran against a real outage, so this is a
 design decision taken before deployment, not a measurement of two versions in
@@ -48,6 +60,7 @@ production.
 | Probe | Every 6 hours, or `workflow_dispatch` | None | Exit 0 healthy, exit 1 failing |
 | Repair | Only on a failing probe | None | One of four states, below |
 | Self-check | After the repair, before the pull request | None | Decides pull request or issue |
+| Diagnosis | After the self-check, for a human to read | One free-tier call | A paragraph, or nothing |
 | Merge | A human | — | The only irreversible step |
 
 The repair reports one of four states, and the workflow reacts to the state
@@ -198,8 +211,20 @@ would open a new pull request every six hours.
 
 Endpoint error text is third-party output. It is flattened and clipped to 300
 characters where it is produced, and the pull request and issue bodies are
-rendered to a file by `scripts/render-loop-comment.mjs` rather than assembled
+rendered to a file by `scripts/render-loop-comment.mts` rather than assembled
 in the shell, so that text never reaches a command line.
+
+The model-written diagnosis gets one more layer, in `scripts/loopText.ts` and
+under test there. A comment body is not a neutral container: GitHub notifies
+whoever owns a login named as `@name`, and nothing in this loop has been read
+by a human before it is posted — so a model that was just fed error text from
+strangers must not be able to pull real people into the thread. A zero-width
+space after the `@` leaves the prose readable and the mention dead, HTML
+comments are escaped so the body cannot hide part of itself, and the result is
+quoted as a blockquote rather than fenced, because prose containing a fence
+cannot break out of a blockquote. The escaping is applied again by the step
+that posts: it is cheap, it is idempotent, and the two steps sharing a job is
+a fact about today's workflow rather than a property of the text.
 
 ## How the source edit is made
 

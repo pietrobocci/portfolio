@@ -81,15 +81,18 @@ history, verifies that fix with the type check, the tests and a fresh probe,
 and opens a pull request for a human to merge. If nothing can serve it, it
 opens an issue instead.
 
-No model is involved and there is no API key: the repair is a search with a
-binary oracle, and GitHub's standard runners are free on a public
-repository. `npm run probe` and `npm run repair:dry` run the same code
+No model chooses the endpoint and nothing paid is involved: the repair is a
+search with a binary oracle, and GitHub's standard runners are free on a
+public repository. One optional step asks Gemini's free tier to put the
+failure into words for whoever reads the pull request; the loop works the same
+without it. `npm run probe` and `npm run repair:dry` run the same code
 locally. The design, the kill switch and the limits are in
 [docs/modules/rpc-health-loop.md](docs/modules/rpc-health-loop.md).
 
 | Variable | Kind | What it does |
 | --- | --- | --- |
 | `LOOP_ENABLED` | Actions variable | Set to `false` to stop the repair while leaving the probe running. |
+| `GEMINI_API_KEY` | Actions secret | Optional. Lets a model write a plain-language guess at the cause into the pull request or issue. Without it the loop behaves identically and the section is left out. |
 
 ## The CV
 
