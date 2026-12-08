@@ -301,8 +301,19 @@ running and reporting; only the repair stops.
   one. If every public endpoint has pruned the deployment block, the correct
   outcome is the issue, not a pull request — and that outcome is likely enough
   that it is a designed state rather than an edge case.
-- The loop has been drilled: a dead endpoint was pinned on a branch, the
-  workflow dispatched against it, and the repair found a working endpoint
-  and repinned it. The first drill then stopped at the self-check, because
-  the self-check itself was wrong -- which is the outcome a self-check is
-  for. Nothing was committed and an issue was opened.
+- The `repaired` path has been observed end to end. A dead endpoint was
+  pinned on a branch and the workflow dispatched against it, three times:
+
+  1. The repair found a working endpoint, then failed the self-check and
+     opened an issue having committed nothing. The self-check was the broken
+     part — it ran a bare type check, which cannot pass on a fresh checkout
+     — and that is precisely the outcome a self-check exists for.
+  2. With the check fixed, the loop ran the whole way and opened a pull
+     request. Its result exposed two defects: a dead endpoint kept as a
+     fallback, and a body advertising a check the workflow no longer ran.
+  3. With those fixed, the pull request carried only the privacy date — the
+     repair had reached the same endpoint list `main` already had.
+
+  All three drills ran on a branch, so the live demo was never broken. What
+  has **not** been observed is a real outage: every drill knew in advance
+  which endpoint was dead.
