@@ -1,75 +1,81 @@
 // Renders the body of the pull request or issue the RPC health loop opens.
 //
-// A separate file rather than a heredoc in the workflow, for one reason that
-// matters: every line below quotes text that came from a third-party server.
-// Building the body here and handing `gh` a --body-file means that text never
-// passes through a shell, so no endpoint's error message can be parsed as a
-// command or as workflow syntax. It is clipped and fenced as well, because
-// the body is also read by humans in a hurry.
+// A script rather than a heredoc in the workflow, for one reason that
+// matters: every line below quotes text that came from a third-party server,
+// or from a model that was fed that text. Building the body here and handing
+// `gh` a --body-file means none of it passes through a shell, so no endpoint's
+// error message can be parsed as a command or as workflow syntax. The
+// escaping itself lives in loopText.ts, under test.
 //
 // Usage:
-//   node scripts/render-loop-comment.mjs pr    > body.md
-//   node scripts/render-loop-comment.mjs issue > body.md
+//   tsx scripts/render-loop-comment.mts pr    > body.md
+//   tsx scripts/render-loop-comment.mts issue > body.md
 
 import { readFileSync } from "node:fs";
 
+import { cell, clip, defuseMentions } from "./loopText";
+
 const KIND = process.argv[2];
-const MAX_FIELD = 300;
 
 /**
  * Reads one of the loop's JSON reports.
  *
- * @param {string} path Report to read.
- * @returns {Record<string, unknown>} The report, or an empty object when the
- *   step that writes it never ran.
+ * @param path Report to read.
+ * @returns The report, or an empty object when the step that writes it never
+ *   ran.
  */
-function readReport(path) {
+function readReport(path: string): Record<string, unknown> {
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   } catch {
     return {};
   }
 }
 
 /**
- * Flattens untrusted text to one bounded line.
+ * Reads the model-written diagnosis, if there is one.
  *
- * @param {unknown} value Text from a third-party server.
- * @returns {string} One line, at most 300 characters.
+ * @returns The diagnosis as a blockquote, or undefined when the step was
+ *   skipped or failed. Both are ordinary outcomes: it is optional by design.
  */
-function clip(value) {
-  return String(value ?? "").replace(/\s+/g, " ").slice(0, MAX_FIELD);
+function readDiagnosis(): string | undefined {
+  try {
+    const text = readFileSync("scripts/loop-diagnosis.md", "utf8").trim();
+    // Defused again here. diagnose-loop.mts already did it, but this is the
+    // step that actually posts, and the escaping is cheap and idempotent.
+    return text.length > 0 ? defuseMentions(text) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-/**
- * Escapes a value for a Markdown table cell.
- *
- * A pipe inside third-party error text would otherwise split the row and
- * silently drop the rest of the message.
- *
- * @param {string} value Already-clipped text.
- * @returns {string} The same text, safe inside a table cell.
- */
-function cell(value) {
-  return value.split("|").join("&#124;");
-}
+/** What one endpoint did when it was tried. */
+type Attempt = {
+  provider?: string;
+  ok?: boolean;
+  issued?: number;
+  revoked?: number;
+  rangeCount?: number;
+  elapsedMs?: number;
+  error?: string;
+};
 
 // probe-failure.json is the report from the run that FAILED, copied aside
 // before the self-check re-ran the probe and overwrote probe-report.json.
-// Falling back to the live report keeps `npm`-less local use working.
+// Falling back to the live report keeps local use working.
 const probe = {
   ...readReport("scripts/probe-report.json"),
   ...readReport("scripts/probe-failure.json"),
 };
 const repair = readReport("scripts/repair-report.json");
 
-const lines = [];
+const lines: string[] = [];
 
 if (KIND === "pr") {
   lines.push(
     "The scheduled probe found the certificate history unreadable, and the",
-    "repair repinned an endpoint that can serve it. No model was involved:",
-    "the repair walks a candidate list and keeps the first endpoint that",
+    "repair repinned an endpoint that can serve it. No model chose that",
+    "endpoint: the repair walks a candidate list and keeps the first one that",
     "serves at least as many events as the recorded baseline.",
     "",
     `**What it did** — ${clip(repair.summary)}`,
@@ -96,7 +102,7 @@ if (KIND === "pr") {
     "The scheduled probe failed and the repair did not produce a change that",
     "passed its own checks. Nothing was committed.",
     "",
-    `**Where it stopped** — \`${clip(repair.state || "repair did not run")}\``,
+    `**Where it stopped** — \`${clip(repair.state) || "repair did not run"}\``,
     "",
     clip(repair.summary) || "The repair wrote no report.",
   );
@@ -109,7 +115,7 @@ if (failures.length > 0) {
   lines.push("```");
 }
 
-const attempts = Array.isArray(repair.attempts) ? repair.attempts : [];
+const attempts: Attempt[] = Array.isArray(repair.attempts) ? repair.attempts : [];
 if (attempts.length > 0) {
   lines.push(
     "",
@@ -125,6 +131,18 @@ if (attempts.length > 0) {
       : clip(attempt.error) || "unreachable";
     lines.push(`| ${cell(clip(attempt.provider))} | ${cell(outcome)} |`);
   }
+}
+
+const diagnosis = readDiagnosis();
+if (diagnosis) {
+  lines.push(
+    "",
+    "**A guess at the cause**, written by a model from the table above and",
+    "nothing else. It is a reading of the evidence, not a verified finding,",
+    "and no part of the repair depended on it:",
+    "",
+    diagnosis,
+  );
 }
 
 lines.push(
