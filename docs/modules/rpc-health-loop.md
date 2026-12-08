@@ -26,7 +26,7 @@ The first version of this workflow called a coding agent to diagnose the
 failure and write the fix. The model was taken out before the loop was ever
 switched on, and the reason is the shape of the problem rather than the price:
 
-the repair is a **search over a list of a dozen endpoints with a binary
+the repair is a **search over a list of nine candidate endpoints with a binary
 oracle**. Run the demo's own scan through an endpoint; keep it if it serves at
 least as many events as the recorded baseline; otherwise try the next. A loop
 body does that faster than a model would, deterministically, and cannot
@@ -134,17 +134,35 @@ Endpoints already pinned are probed first. Promoting an existing fallback adds
 no new third party to the privacy policy, which makes it the smaller change
 for a human to approve.
 
-## Why the sweep gets a tighter budget than the probe
+## Budgets, and the timeout bug that is easy to ship
 
-The probe tries each endpoint three times with doubling backoff and a
-90-second budget, because CI runners share outbound IP addresses and a single
-HTTP 429 says more about the neighbours than about the endpoint.
+A per-request timeout is **not** a budget for a scan. One scan is a head read
+plus two log reads per block range — five requests today, more as the chain
+grows. An endpoint that accepts the connection and then stalls on every chunk
+multiplies the per-request timeout by the request count, which is how a sweep
+that looks like it fits inside the job turns out not to.
 
-The sweep cannot afford that. It may have to work through every candidate, and
-"nothing works" is precisely the conclusion that has to reach a human — so it
-must finish inside the job rather than be killed on its way there. Two
-attempts at 25 seconds over nine endpoints is about nine minutes, against a
-30-minute job timeout.
+So each attempt carries a deadline around the whole scan, on top of the
+per-request timeout. `withDeadline` in `scripts/rpcProbe.ts` is unit-tested
+against a promise that never settles, because this is a bug that stays
+invisible in every green run.
+
+| | Per request | Per scan | Attempts | Worst case per endpoint |
+| --- | --- | --- | --- | --- |
+| Probe | 30s | 90s | 3, doubling backoff | ~4.7 min, over 2 pinned endpoints |
+| Sweep | 15s | 25s | 2, 3s backoff | ~53s, over 9 candidates ≈ 9 min |
+
+The probe can afford three attempts because CI runners share outbound IP
+addresses and a single HTTP 429 says more about the neighbours than about the
+endpoint. The sweep cannot: it may have to work through every candidate, and
+"nothing works" is precisely the conclusion that has to reach a human, so it
+must finish inside the job rather than be killed on its way there.
+
+Behind both sits a ten-minute deadline on the sweep as a whole. If the
+candidate list grows, or an endpoint stalls in a way the per-scan deadline
+misses, the sweep stops and reports `no-candidate` with "ran out of time after
+K of N" instead of letting the 30-minute job timeout kill it with nothing
+written and no issue opened. An honest partial answer beats a silent death.
 
 ## The self-check
 
@@ -164,9 +182,14 @@ the reviewer at the Vercel preview.
 
 The script may write only two files, and that instruction is not trusted: the
 workflow runs `git diff --name-only` against an allowlist afterwards and
-discards the whole change if anything else was touched. The thing being
-guarded against is now a bug in the script rather than a model's judgement,
-which deserves the same check and not a weaker one.
+discards the whole change if a tracked file outside it was touched. The thing
+being guarded against is now a bug in the script rather than a model's
+judgement, which deserves the same check and not a weaker one.
+
+`git diff` says nothing about **untracked** files, so the allowlist alone is
+not enough to decide what gets committed. The pull request step therefore
+names the two files explicitly instead of running `git add -A`, which means
+the commit cannot carry a file the allowlist never saw.
 
 Other limits: a `concurrency` group so two repairs cannot race, a 30-minute
 job timeout, and a dedupe step that stops the run if a `rpc-health` pull
