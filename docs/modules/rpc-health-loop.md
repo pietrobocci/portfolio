@@ -1,9 +1,12 @@
 # RPC health loop
 
-A scheduled probe that watches the batch-certify demo's event history, and an
-agent that repairs it when it breaks. The probe runs with no model at all; the
-agent wakes only on a confirmed failure, may edit three files, and never
+A scheduled probe that watches the batch-certify demo's event history, and a
+repair that repins an endpoint when it breaks. Neither half calls a model.
+The repair wakes only on a confirmed failure, may edit two files, and never
 merges anything.
+
+It costs nothing to run: GitHub's standard runners are free and unlimited on
+a public repository, and there is no API key.
 
 ## Why it exists
 
@@ -17,14 +20,48 @@ answer. An endpoint that has pruned history can reply to `eth_getLogs` with an
 empty array and HTTP 200, which the page renders as "No certificates issued
 yet".
 
+## Why there is no model in it
+
+The first version of this workflow called a coding agent to diagnose the
+failure and write the fix. The model was taken out before the loop was ever
+switched on, and the reason is the shape of the problem rather than the price:
+
+the repair is a **search over a list of a dozen endpoints with a binary
+oracle**. Run the demo's own scan through an endpoint; keep it if it serves at
+least as many events as the recorded baseline; otherwise try the next. A loop
+body does that faster than a model would, deterministically, and cannot
+invent an endpoint that does not exist.
+
+The judgement that is actually left over — may a new third party receive
+visitors' IP addresses — is not a judgement a model should make unsupervised
+either. It belongs to the human who merges, which is where it already was.
+
+Being honest about what this claim is worth: the model version was designed
+and written, not operated. It never ran against a real outage, so this is a
+design decision taken before deployment, not a measurement of two versions in
+production.
+
 ## What runs, and when
 
 | Stage | Trigger | Cost | Outcome |
 | --- | --- | --- | --- |
-| Probe | Every 6 hours, or `workflow_dispatch` | None — no model | Exit 0 healthy, exit 1 failing |
-| Repair | Only on a failing probe | One agent run | A branch and a pull request, or an issue |
-| Self-check | After the agent, before the pull request | None | Decides which of the two the repair becomes |
+| Probe | Every 6 hours, or `workflow_dispatch` | None | Exit 0 healthy, exit 1 failing |
+| Repair | Only on a failing probe | None | One of four states, below |
+| Self-check | After the repair, before the pull request | None | Decides pull request or issue |
 | Merge | A human | — | The only irreversible step |
+
+The repair reports one of four states, and the workflow reacts to the state
+rather than to an exit code:
+
+| State | Meaning | What opens |
+| --- | --- | --- |
+| `repaired` | A different endpoint serves the history and was pinned first | A pull request, if the self-check passes |
+| `recovered` | The pinned endpoint answered this time; the outage was transient | Nothing. Recorded in the job summary |
+| `no-candidate` | Nothing on the list can serve the history | An issue |
+| `no-baseline` | No floor has been recorded, so there is no oracle | An issue |
+
+`recovered` exists because a loop that opens a pull request for a thirty-second
+blip is a loop people switch off.
 
 ## The assertion, and why it is a count
 
@@ -36,6 +73,10 @@ Events only accumulate on a chain, so "at least as many as last time" is a
 safe expectation forever. Fewer than the baseline means the endpoint is
 answering without the data, which is the case an error check misses entirely.
 
+The repair uses the same floor as its oracle, and checks both counts: a
+revocation is a separate event type fetched by a separate call, so an endpoint
+can serve one and not the other.
+
 Record a new baseline after issuing more certificates:
 
 ```bash
@@ -45,10 +86,10 @@ npm run probe:baseline
 The recorded value is the **lowest** count across the endpoints that answered,
 so it is a floor every provider must clear rather than the best one's score.
 
-## One code path, not two
+## One code path, at two levels
 
 `src/features/batch-certify/lib/scanHistory.ts` holds the scan — chunking,
-sequencing, the revocation join. Both the React component and the probe import
+sequencing, the revocation join. The React component and the probe both import
 it and differ only in how they reach the chain: a wagmi client in the browser,
 a standalone viem client in the probe, both passed in as a `HistoryReader`.
 
@@ -57,64 +98,115 @@ This is the point of the module existing. While the scan lived inside
 checking a copy. A monitor that passes while the page is broken is worse than
 no monitor.
 
-The probe imports `SEPOLIA_RPC_ENDPOINTS` and the deployment from the app for
-the same reason: editing `rpc.ts` changes exactly what gets probed.
+The same argument applies one level up. `scripts/rpcProbe.ts` holds "probe one
+endpoint", and the probe and the repair both import it. If the repair had its
+own copy, it could certify an endpoint the probe would then reject, and the
+loop would open a pull request that fails its own self-check.
 
-## Failures the probe tolerates
+## What the repair will not do
 
-- **Retries.** Three attempts per endpoint with doubling backoff. CI runners
-  share outbound IP addresses, so a single HTTP 429 says more about the
-  neighbours than about the endpoint.
-- **Degraded fallbacks warn, they do not fail.** PublicNode has pruned the
-  deployment block and cannot serve log history at all. That is a known,
-  accepted state — it is why Tenderly is pinned first — so it is reported as a
-  warning. Failing on it would mean an alarm that is permanently on, and an
-  alarm that is always on is an alarm nobody reads.
-- **A local network that blocks the endpoint.** Run the probe from a network
-  that resolves the endpoint's real address. A DNS filter that sinkholes it
-  produces a failure that says more about the network than about the chain,
-  which is one more reason the real sensor runs in CI rather than on a laptop.
+- **It never lowers `LOG_CHUNK_SIZE`.** An endpoint that caps `eth_getLogs`
+  below the chunk size fails the oracle and is skipped, so the chunk size
+  never needs to move. It must not move either:
+  `scanHistory.test.ts` pins the request count that ended a burst of HTTP 429
+  caused by scanning in small parallel chunks, and a smaller chunk fails that
+  test. A repair that cannot pass the project's own tests is not a repair, so
+  a range cap becomes an issue for a human rather than a silent regression.
+- **It never removes an endpoint.** A fallback that cannot serve log history
+  still answers the plain reads the rest of the demo makes, and dropping one
+  would be a second decision stacked on the one being proposed.
+- **It never edits `scanHistory.ts`.** The allowlist is
+  `lib/rpc.ts` and `src/content/privacy.ts`, and nothing else.
 
-## What constrains the agent
+## Where the replacement endpoints come from
 
-The agent is told it may edit only `lib/rpc.ts`, `lib/scanHistory.ts` and
-`src/content/privacy.ts`. That instruction is not trusted: the workflow runs
-`git diff --name-only` against the allowlist afterwards and discards the whole
-change if anything else was touched.
+`scripts/rpcCandidates.ts` holds the candidate list. It is a list of
+candidates, not of known-good endpoints: every entry is verified against the
+live chain before it can be pinned.
 
-Other limits: `--max-turns 20`, a 30-minute job timeout, a `concurrency` group
-so two repairs cannot race, and a dedupe step that stops the run if a
-`rpc-health` pull request or issue is already open. Without that last one, a
-week-long outage would open a new pull request every six hours.
+That distinction is not pedantic. The list was assembled by surveying public
+Sepolia endpoints by hand, and a survey run from a filtered network cannot
+tell "this endpoint has pruned the history" apart from "this name does not
+resolve here". The CI sweep is the real survey, and it is the only one whose
+verdict the repair acts on.
 
-The probe's failure text is third-party output. It is flattened and clipped to
-300 characters before it reaches the prompt, and it is wrapped in a tag that
-tells the agent to read it as data.
+Endpoints already pinned are probed first. Promoting an existing fallback adds
+no new third party to the privacy policy, which makes it the smaller change
+for a human to approve.
+
+## Why the sweep gets a tighter budget than the probe
+
+The probe tries each endpoint three times with doubling backoff and a
+90-second budget, because CI runners share outbound IP addresses and a single
+HTTP 429 says more about the neighbours than about the endpoint.
+
+The sweep cannot afford that. It may have to work through every candidate, and
+"nothing works" is precisely the conclusion that has to reach a human — so it
+must finish inside the job rather than be killed on its way there. Two
+attempts at 25 seconds over nine endpoints is about nine minutes, against a
+30-minute job timeout.
 
 ## The self-check
 
-`npm test` and `npm run probe` run again after the agent, as workflow steps.
-Green opens a pull request; red discards the change and opens an issue with
-the diagnosis. The agent's own account of whether it worked is not part of
-this decision.
+`npx tsc --noEmit`, `npm test` and `npm run probe` run again after the repair,
+as workflow steps. Green opens a pull request; red discards the change and
+opens an issue. The type check is there because the repair rewrites TypeScript
+source, which is exactly the kind of edit that type-checks in the author's head
+and not in the compiler.
+
+The repair's own account of whether it worked is not part of this decision.
 
 A pull request opened with `GITHUB_TOKEN` does not trigger other workflows, so
 these in-job checks are the only ones that run. The pull request body points
 the reviewer at the Vercel preview.
 
+## What constrains the repair
+
+The script may write only two files, and that instruction is not trusted: the
+workflow runs `git diff --name-only` against an allowlist afterwards and
+discards the whole change if anything else was touched. The thing being
+guarded against is now a bug in the script rather than a model's judgement,
+which deserves the same check and not a weaker one.
+
+Other limits: a `concurrency` group so two repairs cannot race, a 30-minute
+job timeout, and a dedupe step that stops the run if a `rpc-health` pull
+request or issue is already open. Without that last one, a week-long outage
+would open a new pull request every six hours.
+
+Endpoint error text is third-party output. It is flattened and clipped to 300
+characters where it is produced, and the pull request and issue bodies are
+rendered to a file by `scripts/render-loop-comment.mjs` rather than assembled
+in the shell, so that text never reaches a command line.
+
+## How the source edit is made
+
+`rpc.ts` carries two marker comments around the endpoint array, and the repair
+rewrites only what lies between them. A marked region rather than a parsed
+file, because the edit has to be small enough that a reviewer sees at a glance
+that the surrounding prose and exports were untouched: in practice the diff is
+one added line in the array and one changed date.
+
+The region holds no comments. A comment naming a provider would become false
+the moment the array is rewritten, and a stale comment is worse than none.
+
+`scripts/rpcCandidates.test.ts` asserts that rendering the currently pinned
+endpoints reproduces the file byte for byte. If the markers are ever dropped,
+or the generated form drifts from the hand-written one, that test fails here
+instead of the loop opening a pull request full of noise.
+
 ## What a human has to decide
 
-Swapping or adding an endpoint means a new third party receives visitors' IP
-addresses, so `src/content/privacy.ts` must name it and its `lastUpdated` date
-must move. The agent is told to make that edit; whether the new provider is
-acceptable is a judgement, not a build failure, and it is the reason the merge
-stays manual.
+Swapping or reordering an endpoint means a different third party receives
+visitors' IP addresses, and `src/content/privacy.ts` lists the providers in
+pinned order. The repair moves its `lastUpdated` date; whether the new
+provider is acceptable is a judgement, not a build failure, and it is the
+reason the merge stays manual.
 
 ## Turning it off
 
 Set the repository variable `LOOP_ENABLED` to `false`
 (Settings → Secrets and variables → Actions → Variables). The probe keeps
-running and reporting; only the agent stops.
+running and reporting; only the repair stops.
 
 ## Limits worth stating plainly
 
@@ -125,4 +217,8 @@ running and reporting; only the agent stops.
   read and write contract storage and are not watched.
 - A repair is only as good as the endpoints available to replace the broken
   one. If every public endpoint has pruned the deployment block, the correct
-  outcome is the issue, not a pull request.
+  outcome is the issue, not a pull request — and that outcome is likely enough
+  that it is a designed state rather than an edge case.
+- The `repaired` path has been verified by unit tests against the real source
+  files, and the `no-candidate` path by a full sweep. A `repaired` run has not
+  yet been observed end to end against a live outage.

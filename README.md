@@ -24,6 +24,8 @@ npm run dev
 | `npm run lint` | ESLint |
 | `npm run probe` | Checks that the public RPC endpoints still serve the demo's event history |
 | `npm run probe:baseline` | Records today's event counts as the floor `npm run probe` asserts against |
+| `npm run repair` | Finds an endpoint that can still serve the history and repins it |
+| `npm run repair:dry` | The same search, reporting what it would change without writing |
 
 ## The assistant
 
@@ -71,18 +73,23 @@ instead of broken panels.
 
 ## Watching the demo's event history
 
-Public RPC endpoints prune old logs, cap block ranges and rate-limit, and when
-they do the history panel goes empty rather than erroring. A scheduled
-workflow checks it every six hours, and when it breaks an agent proposes a fix
-that the workflow verifies before a human merges it.
+Public RPC endpoints prune old logs, cap block ranges and rate-limit, and
+when they do the history panel goes empty rather than erroring. A scheduled
+workflow checks it every six hours. When it breaks, the same workflow walks
+a list of candidate endpoints, repins the first one that can still serve the
+history, verifies that fix with the type check, the tests and a fresh probe,
+and opens a pull request for a human to merge. If nothing can serve it, it
+opens an issue instead.
 
-`npm run probe` runs the same check locally. The design, the kill switch and
-the limits are in [docs/modules/rpc-health-loop.md](docs/modules/rpc-health-loop.md).
+No model is involved and there is no API key: the repair is a search with a
+binary oracle, and GitHub's standard runners are free on a public
+repository. `npm run probe` and `npm run repair:dry` run the same code
+locally. The design, the kill switch and the limits are in
+[docs/modules/rpc-health-loop.md](docs/modules/rpc-health-loop.md).
 
 | Variable | Kind | What it does |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | Actions secret | Lets the repair agent run. Without it the probe still reports; only the repair is skipped. |
-| `LOOP_ENABLED` | Actions variable | Set to `false` to stop the repair agent while leaving the probe running. |
+| `LOOP_ENABLED` | Actions variable | Set to `false` to stop the repair while leaving the probe running. |
 
 ## The CV
 
