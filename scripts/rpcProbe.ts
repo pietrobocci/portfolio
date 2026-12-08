@@ -31,8 +31,18 @@ export const BASELINE_PATH = join(HERE, "rpc-baseline.json");
 export const MAX_ATTEMPTS = 3;
 /** Delay before the first retry, in milliseconds; doubles each attempt. */
 export const BACKOFF_MS = 4_000;
-/** Per-endpoint budget for the whole scan, in milliseconds. */
-export const TIMEOUT_MS = 90_000;
+/** Budget for ONE request, in milliseconds. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * Budget for a whole scan, in milliseconds.
+ *
+ * Separate from the per-request timeout, and the distinction matters: one
+ * scan is a head read plus two log reads per block range, so a per-request
+ * timeout multiplies. An endpoint that accepts the connection and then
+ * stalls on every chunk would otherwise outlive the job that is waiting to
+ * report that nothing works.
+ */
+export const SCAN_DEADLINE_MS = 90_000;
 
 /** Counts recorded by a known-good run. */
 export type Baseline = {
@@ -66,11 +76,52 @@ export type EndpointReport = {
 export type ProbeBudget = {
   /** Tries before the endpoint is called broken. */
   maxAttempts?: number;
-  /** Per-request budget, in milliseconds. */
-  timeoutMs?: number;
+  /** Budget for one request, in milliseconds. */
+  requestTimeoutMs?: number;
+  /** Budget for one whole scan, in milliseconds. */
+  scanDeadlineMs?: number;
   /** Delay before the first retry, in milliseconds; doubles each attempt. */
   backoffMs?: number;
 };
+
+/**
+ * Fails the work if it has not finished within the deadline.
+ *
+ * A per-request timeout is not a budget for a scan: one scan is a head read
+ * plus two log reads per block range, so an endpoint that stalls on every
+ * chunk burns the per-request timeout once per chunk. The sweep has to be
+ * able to conclude "nothing works" inside a CI job, which it cannot do if a
+ * single bad endpoint can hold it for minutes.
+ *
+ * The losing promise is not cancelled -- viem offers no way to -- but each of
+ * its requests still carries its own timeout, so it settles and is dropped.
+ *
+ * @param work The operation to bound.
+ * @param ms Deadline, in milliseconds.
+ * @param label What is being waited on, for the error message.
+ * @returns The work, if it finished in time.
+ * @throws Error The deadline passed first.
+ */
+export async function withDeadline<T>(
+  work: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} did not finish within ${ms}ms`)),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -100,7 +151,7 @@ export function briefError(cause: unknown): string {
 export function readerFor(
   url: string,
   address: `0x${string}`,
-  timeoutMs: number = TIMEOUT_MS,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): HistoryReader {
   const client = createPublicClient({
     chain: sepolia,
@@ -133,7 +184,7 @@ export function readerFor(
  * @param address Contract whose events are read.
  * @param fromBlock Deployment block; the scan never starts at genesis.
  * @param budget How hard to try. The repair sweep passes a tighter one than
- *   the probe does, because it may have a dozen endpoints to get through
+ *   the probe does, because it may have nine endpoints to get through
  *   inside one job timeout.
  * @returns What the endpoint served, or why it could not be reached.
  */
@@ -144,7 +195,8 @@ export async function probeEndpoint(
   budget: ProbeBudget = {},
 ): Promise<EndpointReport> {
   const maxAttempts = budget.maxAttempts ?? MAX_ATTEMPTS;
-  const timeoutMs = budget.timeoutMs ?? TIMEOUT_MS;
+  const requestTimeoutMs = budget.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const scanDeadlineMs = budget.scanDeadlineMs ?? SCAN_DEADLINE_MS;
   const backoffMs = budget.backoffMs ?? BACKOFF_MS;
 
   const started = Date.now();
@@ -152,9 +204,10 @@ export async function probeEndpoint(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const scan = await scanEvents(
-        readerFor(endpoint.url, address, timeoutMs),
-        fromBlock,
+      const scan = await withDeadline(
+        scanEvents(readerFor(endpoint.url, address, requestTimeoutMs), fromBlock),
+        scanDeadlineMs,
+        `scan through ${endpoint.provider}`,
       );
       return {
         provider: endpoint.provider,

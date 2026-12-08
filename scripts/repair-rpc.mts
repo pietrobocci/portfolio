@@ -2,10 +2,11 @@
 //
 // This is the half of the loop that does the work, and it runs with no model.
 // That is a deliberate choice, not a cost compromise: the repair is a search
-// over a list of a dozen endpoints with a binary oracle -- run the demo's own
-// scan through the endpoint and see whether it serves at least as many events
-// as the recorded baseline. A loop body does that faster than a model, for
-// nothing, and cannot invent an endpoint that does not exist.
+// over a list of nine candidate endpoints with a binary oracle -- run the
+// demo's own scan through the endpoint and see whether it serves at least as
+// many events as the recorded baseline. A loop body does that faster than a
+// model, deterministically, for nothing, and cannot invent an endpoint that
+// does not exist.
 //
 // What it will NOT do, and why:
 //
@@ -57,11 +58,31 @@ const REPORT_PATH = join(HERE, "repair-report.json");
  *
  * Far tighter than the probe's budget, and the reason is the job timeout. The
  * sweep may have to work through every candidate, and "nothing works" is
- * precisely the case that has to reach a human -- so the sweep must finish
- * inside the job rather than being killed on its way to that conclusion.
- * Nine endpoints at two attempts of 25 seconds is about nine minutes.
+ * precisely the case that has to reach a human -- so it must finish inside the
+ * job rather than be killed on its way to that conclusion.
+ *
+ * The per-scan deadline is what makes the arithmetic hold. A per-request
+ * timeout does not: one scan is a head read plus two log reads per block
+ * range, so an endpoint that stalls on every chunk would multiply it. Worst
+ * case here is two 25-second scans plus one 3-second backoff, so 53 seconds
+ * per endpoint, and nine endpoints is under nine minutes.
  */
-const SWEEP_BUDGET = { maxAttempts: 2, timeoutMs: 25_000, backoffMs: 3_000 };
+const SWEEP_BUDGET = {
+  maxAttempts: 2,
+  requestTimeoutMs: 15_000,
+  scanDeadlineMs: 25_000,
+  backoffMs: 3_000,
+};
+
+/**
+ * Hard stop for the whole sweep, in milliseconds.
+ *
+ * Belt to the per-endpoint budget's braces. If the candidate list grows, or an
+ * endpoint finds a way to stall that the per-scan deadline misses, the sweep
+ * stops and says so rather than being killed by the job timeout with nothing
+ * written and no issue opened.
+ */
+const SWEEP_DEADLINE_MS = 10 * 60_000;
 
 /** What the repair concluded. */
 type RepairState =
@@ -160,8 +181,18 @@ async function main(): Promise<number> {
   );
 
   const attempts: EndpointReport[] = [];
+  const sweepEndsAt = Date.now() + SWEEP_DEADLINE_MS;
   let winner: EndpointReport | undefined;
+  let ranOutOfTime = false;
   for (const endpoint of order) {
+    if (Date.now() >= sweepEndsAt) {
+      ranOutOfTime = true;
+      console.log(
+        `  stop after ${attempts.length} of ${order.length} endpoint(s): out of time`,
+      );
+      break;
+    }
+
     const report = await probeEndpoint(
       endpoint,
       deployment.address,
@@ -194,11 +225,16 @@ async function main(): Promise<number> {
       {
         ...base,
         state: "no-candidate",
-        summary:
-          `None of the ${order.length} endpoints tried can serve the history from ` +
-          `block ${deployment.fromBlock}. Every public endpoint on the candidate ` +
-          `list has pruned it, caps the range, or is unreachable. Replacing the ` +
-          `list, or paying for a provider with log retention, is a human decision.`,
+        summary: ranOutOfTime
+          ? `The sweep ran out of time after ${attempts.length} of ${order.length} ` +
+            `endpoint(s), so it cannot say whether the rest would have worked. The ` +
+            `candidate list has outgrown the budget: shorten it, or raise the ` +
+            `sweep deadline and the job timeout together.`
+          : `None of the ${attempts.length} endpoint(s) tried can serve the history ` +
+            `from block ${deployment.fromBlock}. Every public endpoint on the ` +
+            `candidate list has pruned it, caps the range, or is unreachable. ` +
+            `Replacing the list, or paying for a provider with log retention, is ` +
+            `a human decision.`,
       },
       1,
     );
