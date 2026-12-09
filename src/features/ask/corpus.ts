@@ -41,7 +41,6 @@ function sectionProfile(): string {
       .map((e) => `${e.title}, ${e.school} (${e.year})`)
       .join("; ")}`,
     `Languages: ${cvContent.languages.join("; ")}`,
-    `Currently learning: ${cvContent.learning.join("; ")}`,
   ];
   return lines.join("\n");
 }

@@ -33,7 +33,8 @@ export const cvContent = {
 
   profile: [
     "Automation engineer with 6+ years building mission-critical control software for GMP pharmaceutical production, now moving into fullstack web development. The web work is recent and project-based, but built with the discipline regulated manufacturing demands: tests before deployment, auditable state changes, and design decisions I can defend line by line.",
-    "My advantage is domain depth rather than generic tutorials: four shipped full-stack projects — an LLM-powered content pipeline, two rooted in real pharmaceutical traceability problems, and an LLM agent plus an unattended CI loop both running in production on this site — plus the regulatory context (21 CFR Part 11, EU Annex 11, ALCOA+) that makes data integrity a requirement I have actually had to satisfy.",
+    "My advantage is domain depth rather than generic tutorials: four shipped full-stack projects — an LLM-powered content pipeline, two rooted in real pharmaceutical traceability problems, and an LLM agent plus an unattended CI loop, both running in production on this site.",
+    "How I work came from the machines rather than from a standard. Writing software whose failure carries patient-safety consequences teaches you to assume silent failure before you assume a crash, to prove a change before shipping it, and to keep a person in front of anything irreversible. I build web software the same way because it is the way I know how to build — and the regulatory context behind that habit (21 CFR Part 11, EU Annex 11, ALCOA+) is one I have had to satisfy for real, not read about.",
   ],
 
   skills: [
@@ -100,11 +101,6 @@ export const cvContent = {
       ],
     },
   ] satisfies SkillGroup[],
-
-  learning: [
-    "Laravel and AWS fundamentals",
-    "EVM security patterns & audit practices",
-  ],
 
   projects: [
     {

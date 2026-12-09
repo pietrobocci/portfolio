@@ -139,17 +139,6 @@ export default function CvPage() {
             </div>
           </section>
 
-          <section aria-labelledby="learning">
-            <h2 className="cv-heading" id="learning">
-              Currently Deepening
-            </h2>
-            <ul className="mt-2 space-y-0.5 text-sm text-muted">
-              {cvContent.learning.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </section>
-
           <section aria-labelledby="education">
             <h2 className="cv-heading" id="education">
               Education
