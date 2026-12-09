@@ -27,8 +27,9 @@ failure and write the fix. The model was taken out before the loop was ever
 switched on, and the reason is the shape of the problem rather than the price:
 
 the repair is a **search over a list of nine candidate endpoints with a binary
-oracle**. Run the demo's own scan through an endpoint; keep it if it serves at
-least as many events as the recorded baseline; otherwise try the next. A loop
+oracle**. Run the demo's own scan through an endpoint; keep it if it still
+serves the oldest certificate and at least as many events as the recorded
+baseline; otherwise try the next. A loop
 body does that faster than a model would, deterministically, and cannot
 invent an endpoint that does not exist.
 
@@ -76,28 +77,77 @@ rather than to an exit code:
 `recovered` exists because a loop that opens a pull request for a thirty-second
 blip is a loop people switch off.
 
-## The assertion, and why it is a count
+## The assertion: a named event, and a count
 
 `scripts/probe-rpc.mts` does not check that the request succeeded. It checks
-how many `CertificateIssued` events the endpoint served, against a floor
-recorded in `scripts/rpc-baseline.json` while the demo was known healthy.
+what the endpoint served, against `scripts/rpc-baseline.json`, recorded while
+the demo was known healthy:
 
-Events only accumulate on a chain, so "at least as many as last time" is a
-safe expectation forever. Fewer than the baseline means the endpoint is
-answering without the data, which is the case an error check misses entirely.
-
-The repair uses the same floor as its oracle, and checks both counts: a
-revocation is a separate event type fetched by a separate call, so an endpoint
-can serve one and not the other.
-
-Record a new baseline after issuing more certificates:
-
-```bash
-npm run probe:baseline
+```json
+{
+  "recordedAt": "2026-12-09",
+  "issued": 2,
+  "revoked": 0,
+  "anchor": {
+    "batchKey": "0x6616c432…",
+    "batchId": "LOT-2026-0042",
+    "block": 11674807
+  }
+}
 ```
 
-The recorded value is the **lowest** count across the endpoints that answered,
-so it is a floor every provider must clear rather than the best one's score.
+**The anchor** names the oldest issue event and asks whether the endpoint
+still serves it. That is the right question to ask a provider that drops old
+log history, because what it keeps is a *window* that runs to the chain head:
+"do you still have the deepest event?" settles whether that window still
+begins before the history does, and if it does, everything after it is served
+too.
+
+The anchor also never needs updating. The first event stays the first forever,
+so unlike a count it cannot go stale — which matters, because the way a check
+rots is not an error, it is a silent weakening.
+
+**The count floor** stays, and catches what the anchor cannot: a gap in the
+middle of the history, from an indexing fault rather than from pruning. Both
+counts are checked, since a revocation is a separate event type fetched by a
+separate call, so an endpoint can serve one and not the other.
+
+A count alone was not enough, and the hole is worth spelling out. With three
+certificates issued and a floor of two, an endpoint whose window begins after
+the first event serves the second and third, clears the floor, and leaves the
+page missing its oldest row. The anchor refuses it. The floor cannot.
+
+The repair uses the same rule — `baselineShortfall` in `scripts/rpcProbe.ts`,
+called by the probe for the pinned endpoint, by the probe again for the
+fallback warnings, and by `clearsBaseline` for a replacement. It used to be
+three separate expressions, and they had already drifted: the repair checked
+both counts while the probe checked only one, so an endpoint could pass the
+scheduled check and still be refused as its own replacement.
+
+### Recording a baseline
+
+```bash
+npm run probe:baseline          # counts and anchor, from the healthy endpoints
+npm run probe:baseline -- --force   # ...even if that weakens the recorded one
+```
+
+The counts recorded are the **lowest** across the endpoints that answered, so
+the floor is one every provider must clear rather than the best one's score.
+The anchor is the deepest event any of them could see, not one endpoint's view
+of it: taken from a provider whose window already starts late, it would record
+the second event as if it were the first, and every later check would be blind
+to the loss of the real first one.
+
+Without `--force` a write is **refused** if it would lower a count or move the
+anchor to a different event. The baseline is the one value in the loop that
+does not come from a provider, so it is the one value a provider must not be
+able to talk down — and the shape of this failure is a provider answering with
+less than it used to. `--force` exists for the day the drop is real.
+
+Verify an anchor by hand against contract state rather than against the logs
+it came from — `getCertificate(batchId)` reads storage, so even an endpoint
+that cannot serve log history answers it. The current anchor was checked that
+way through two providers, one of them PublicNode.
 
 ## One code path, at two levels
 
@@ -297,6 +347,12 @@ running and reporting; only the repair stops.
   pushes, not unattended forever.
 - The probe only covers the event history. Verification, issuing and revoking
   read and write contract storage and are not watched.
+- The anchor needs no maintenance, but the count floor does: it is only as
+  recent as the last `npm run probe:baseline`. Forgetting it leaves the floor
+  low, which weakens the one check that would catch a gap in the middle of the
+  history. It fails in the safe direction -- a stale floor is a laxer check,
+  never a false alarm -- but "no maintenance at all" would be too strong a
+  claim.
 - A repair is only as good as the endpoints available to replace the broken
   one. If every public endpoint has pruned the deployment block, the correct
   outcome is the issue, not a pull request — and that outcome is likely enough

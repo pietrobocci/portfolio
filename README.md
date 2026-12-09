@@ -23,7 +23,7 @@ npm run dev
 | `npm test` | Vitest suite over the pure logic of the demo |
 | `npm run lint` | ESLint |
 | `npm run probe` | Checks that the public RPC endpoints still serve the demo's event history |
-| `npm run probe:baseline` | Records today's event counts as the floor `npm run probe` asserts against |
+| `npm run probe:baseline` | Records the oldest certificate and today's event counts as what `npm run probe` asserts against |
 | `npm run repair` | Finds an endpoint that can still serve the history and repins it |
 | `npm run repair:dry` | The same search, reporting what it would change without writing |
 
