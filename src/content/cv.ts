@@ -1,6 +1,11 @@
 // CV content, rebalanced for a fullstack reader: the web work
 // stack lead, blockchain follows as depth rather than as the headline.
 //
+// The portfolio site leads the project list on purpose. It is the only entry
+// that is live and operated rather than built and shelved, it is the newest,
+// and the reader is already on it. Moving that block changes the order; the
+// page renders the list as it is written here.
+//
 // The employer is named: IMA Life Quantum, which acquired Pharma Integration
 // in 2026. The production machine is still described generically — naming the
 // employer does not extend to naming the product.
@@ -28,7 +33,7 @@ export const cvContent = {
 
   profile: [
     "Automation engineer with 6+ years building mission-critical control software for GMP pharmaceutical production, now moving into fullstack web development. The web work is recent and project-based, but built with the discipline regulated manufacturing demands: tests before deployment, auditable state changes, and design decisions I can defend line by line.",
-    "My advantage is domain depth rather than generic tutorials: three shipped full-stack projects — an LLM-powered content pipeline, and two rooted in real pharmaceutical traceability problems — plus the regulatory context (21 CFR Part 11, EU Annex 11, ALCOA+) that makes data integrity a requirement I have actually had to satisfy.",
+    "My advantage is domain depth rather than generic tutorials: four shipped full-stack projects — an LLM-powered content pipeline, two rooted in real pharmaceutical traceability problems, and an LLM agent plus an unattended CI loop both running in production on this site — plus the regulatory context (21 CFR Part 11, EU Annex 11, ALCOA+) that makes data integrity a requirement I have actually had to satisfy.",
   ],
 
   skills: [
@@ -55,7 +60,7 @@ export const cvContent = {
       items: [
         "Vitest, Hardhat, Chai/Mocha",
         "Test-driven development",
-        "Git, code review, CI-ready builds",
+        "Git, code review, GitHub Actions",
         "ESLint, strict TypeScript",
       ],
     },
@@ -66,6 +71,15 @@ export const cvContent = {
         "CREATE2, storage sharding, bit-packing",
         "wagmi / viem, EIP-1193 wallets",
         "Geth PoA, testnet deployment, Etherscan verification",
+      ],
+    },
+    {
+      group: "Agents & Automation",
+      items: [
+        "Tool use / function calling, bounded agent loops",
+        "Scheduled automation in CI, self-verifying before hand-off",
+        "Prompt-injection hygiene, least-privilege tool scope",
+        "Kill switches, honest alarms, cost per run",
       ],
     },
     {
@@ -93,6 +107,17 @@ export const cvContent = {
   ],
 
   projects: [
+    {
+      name: "Portfolio Site — Production Agent & Self-Repairing CI Loop",
+      stack: "Next.js · TypeScript · Gemini · GitHub Actions · viem · Vitest",
+      href: "https://github.com/pietrobocci/portfolio",
+      bullets: [
+        "Built a question-answering agent that reads the live Sepolia contract through four tools, with its scope — contract address, chain, ABI, GitHub account — fixed in code rather than passed as parameters, so the model decides whether to call a tool but never what to point it at.",
+        "Built a scheduled CI loop that watches the demo's on-chain event history, repins a working RPC endpoint when the current one stops serving it, verifies its own fix against the project's build, tests and a fresh probe, and then opens a pull request — or an issue naming the check that failed. No model on the critical path, and no cost per run.",
+        "Chose the failure assertion from the real incident rather than from the happy path: a pruned endpoint answers HTTP 200 with an empty list, so the probe names the oldest certificate on chain and asks whether the endpoint still serves it, instead of checking that the request succeeded.",
+        "Proved the repair end to end with three fire drills on a branch, which found five defects — four of them in the verification and reporting rather than in the repair, including a self-check that could never have passed on a clean checkout.",
+      ],
+    },
     {
       name: "AI Content Enricher — Full-Stack LLM Application",
       stack: "Next.js · React · TypeScript · Prisma/SQLite · Zod · Gemini API",
