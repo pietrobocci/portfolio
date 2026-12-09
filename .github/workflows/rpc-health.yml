@@ -11,7 +11,8 @@
 #
 # Why no model: the repair is a search over a list of nine candidate endpoints
 # with a binary oracle -- run the demo's own scan through an endpoint and see
-# whether it serves as many events as the recorded baseline. A loop body does
+# whether it still serves the oldest certificate, and as many events as the
+# recorded floor. A loop body does
 # that faster than a model would, for nothing, and cannot invent an endpoint
 # that does not exist. The first version of this workflow called a coding
 # agent; it was designed that way and the model was taken out before the loop

@@ -41,6 +41,7 @@ import {
   renderEndpointsRegion,
 } from "./rpcCandidates";
 import {
+  baselineShortfall,
   probeEndpoint,
   readBaseline,
   type Endpoint,
@@ -212,9 +213,11 @@ async function main(): Promise<number> {
       break;
     }
 
+    // The same rule that rejected it also words the rejection, so the log
+    // cannot describe a check the code no longer makes.
     console.log(
       `  skip ${report.provider}: ` +
-        (report.error ?? `${report.issued} issued, below ${baseline.issued}`),
+        (baselineShortfall(report, baseline) ?? "cleared the baseline"),
     );
   }
 
