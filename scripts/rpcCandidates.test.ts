@@ -17,21 +17,36 @@ import {
   nextEndpointOrder,
   renderEndpointsRegion,
 } from "./rpcCandidates";
-import type { Baseline, EndpointReport } from "./rpcProbe";
+import { baselineShortfall, type Baseline, type EndpointReport } from "./rpcProbe";
 
 const RPC_PATH = "src/features/batch-certify/lib/rpc.ts";
 const PRIVACY_PATH = "src/content/privacy.ts";
 
+/** The two issue events the live demo has, oldest first. */
+const FIRST_KEY = "0x1111111111111111111111111111111111111111111111111111111111111111";
+const SECOND_KEY = "0x2222222222222222222222222222222222222222222222222222222222222222";
+const ALL_KEYS = [FIRST_KEY, SECOND_KEY];
+
 const baseline: Baseline = { recordedAt: "2026-12-07", issued: 2, revoked: 0 };
 
+/** The same baseline, anchored on the oldest event rather than only counted. */
+const anchored: Baseline = {
+  ...baseline,
+  anchor: { batchKey: FIRST_KEY, batchId: "LOT-2026-0001", block: 11_674_803 },
+};
+
 function report(overrides: Partial<EndpointReport> = {}): EndpointReport {
+  const issued = overrides.issued ?? 2;
   return {
     provider: "Example",
     url: "https://example.invalid",
     ok: true,
     reachable: true,
-    issued: 2,
+    issued,
     revoked: 0,
+    // Whatever it served, from the oldest -- which is what a healthy endpoint
+    // looks like. A pruned one is spelled out by overriding batchKeys.
+    batchKeys: ALL_KEYS.slice(0, issued),
     rangeCount: 2,
     attempts: 1,
     elapsedMs: 100,
@@ -57,6 +72,39 @@ describe("what the repair is willing to pin", () => {
 
   it("rejects an endpoint that could not be reached", () => {
     expect(clearsBaseline(report({ ok: false, issued: 0 }), baseline)).toBe(false);
+  });
+
+  // The hole a count alone leaves, and the reason the anchor exists. Three
+  // certificates have been issued; this endpoint's log window begins after
+  // the first one, so it serves the second and third. The count clears a
+  // floor of two, and the page is still missing its oldest row.
+  it("rejects an endpoint whose window starts after the oldest certificate", () => {
+    const pruned = report({ issued: 2, batchKeys: [SECOND_KEY, "0x3333"] });
+    expect(clearsBaseline(pruned, baseline)).toBe(true); // counting alone
+    expect(clearsBaseline(pruned, anchored)).toBe(false); // naming it
+  });
+
+  it("accepts an endpoint that still serves the oldest certificate", () => {
+    expect(clearsBaseline(report(), anchored)).toBe(true);
+  });
+
+  // A baseline recorded before the anchor existed still has to work, or the
+  // first run after the upgrade fails for a reason that has nothing to do
+  // with the endpoints.
+  it("falls back to counts when no anchor was ever recorded", () => {
+    expect(clearsBaseline(report(), baseline)).toBe(true);
+    expect(clearsBaseline(report({ issued: 1 }), baseline)).toBe(false);
+  });
+
+  // One rule, called from two places. The probe reports the shortfall and the
+  // repair decides on it; if these two could disagree, an endpoint could pass
+  // the scheduled check and still be refused as its own replacement.
+  it("gives the repair and the probe the same verdict, with the same words", () => {
+    const pruned = report({ issued: 2, batchKeys: [SECOND_KEY, "0x3333"] });
+    const shortfall = baselineShortfall(pruned, anchored);
+    expect(shortfall).toContain("oldest certificate");
+    expect(clearsBaseline(pruned, anchored)).toBe(false);
+    expect(baselineShortfall(report(), anchored)).toBeUndefined();
   });
 
   it("takes the first endpoint that clears the floor, in probe order", () => {

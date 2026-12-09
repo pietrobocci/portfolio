@@ -1,5 +1,10 @@
 {
-  "recordedAt": "2026-12-07",
+  "recordedAt": "2026-12-09",
   "issued": 2,
-  "revoked": 0
+  "revoked": 0,
+  "anchor": {
+    "batchKey": "0x6616c43225777e9884d3417e54bfe31cb65fc2f5793fdc5a5d64e65396bc9a4c",
+    "batchId": "LOT-2026-0042",
+    "block": 11674807
+  }
 }

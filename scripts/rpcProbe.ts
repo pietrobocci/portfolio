@@ -19,12 +19,13 @@ import { sepolia } from "viem/chains";
 import { contractAbi } from "../src/features/batch-certify/abi";
 import {
   scanEvents,
+  type CertificateEvent,
   type HistoryReader,
 } from "../src/features/batch-certify/lib/scanHistory";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Where the known-good event counts are recorded. */
+/** Where the known-good counts and the anchor event are recorded. */
 export const BASELINE_PATH = join(HERE, "rpc-baseline.json");
 
 /** Attempts per endpoint before it is called broken, when probing the pinned set. */
@@ -44,12 +45,41 @@ export const REQUEST_TIMEOUT_MS = 30_000;
  */
 export const SCAN_DEADLINE_MS = 90_000;
 
-/** Counts recorded by a known-good run. */
+/**
+ * The oldest issue event that exists, named rather than counted.
+ *
+ * A count ages: once a third certificate is issued, "at least two" stops
+ * meaning "all of them", and the floor only rises again when someone
+ * remembers to re-record it. A named event does not age, because the first
+ * event stays the first forever.
+ *
+ * It is also the right thing to ask about. A provider that has dropped old
+ * log history serves a window that starts somewhere and runs to the head, so
+ * the question "do you still have the deepest event?" is the question
+ * "does your window still begin before my history does?".
+ */
+export type Anchor = {
+  /** The indexed batch key, which is the event's identity on chain. */
+  batchKey: string;
+  /** The human-readable batch id, for messages only. */
+  batchId: string;
+  /** Block that emitted it. JSON has no bigint, so this is a number. */
+  block: number;
+};
+
+/** What a known-good run recorded, and every later run is measured against. */
 export type Baseline = {
   recordedAt: string;
   /** Lowest event counts every provider must still be able to serve. */
   issued: number;
   revoked: number;
+  /**
+   * The oldest issue event, if one has been recorded.
+   *
+   * Optional only so a baseline written before this existed still parses;
+   * without it the check falls back to counts alone and says so.
+   */
+  anchor?: Anchor;
 };
 
 /** One endpoint, as pinned in the app or offered as a replacement. */
@@ -79,6 +109,16 @@ export type EndpointReport = {
   reachable: boolean;
   issued: number;
   revoked: number;
+  /**
+   * Batch keys of the issue events this endpoint served.
+   *
+   * Carried so the anchor check is a pure comparison against the baseline,
+   * made in one place, rather than something each caller has to re-derive.
+   * Two events today; the demo is not going to grow this into a problem.
+   */
+  batchKeys: readonly string[];
+  /** The oldest issue event this endpoint served, if it served any. */
+  oldest?: Anchor;
   rangeCount: number;
   attempts: number;
   elapsedMs: number;
@@ -138,6 +178,80 @@ export async function withDeadline<T>(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The earliest issue event of a scan, as an anchor.
+ *
+ * The scan walks block ranges in ascending order, so the first element is
+ * already the oldest; this does not rely on that and takes the lowest block,
+ * because a silent reordering upstream would otherwise record the wrong event
+ * as the deepest one and quietly blind the check.
+ *
+ * @param issued Issue events from one scan.
+ * @returns The oldest, or undefined when the scan found none.
+ */
+export function oldestOf(
+  issued: readonly CertificateEvent[],
+): Anchor | undefined {
+  let oldest: CertificateEvent | undefined;
+  for (const log of issued) {
+    if (!oldest || log.blockNumber < oldest.blockNumber) oldest = log;
+  }
+  if (!oldest) return undefined;
+  return {
+    batchKey: oldest.args.batchKey ?? "",
+    batchId: oldest.args.batchId ?? "",
+    block: Number(oldest.blockNumber),
+  };
+}
+
+/**
+ * Why an endpoint falls short of the baseline, or nothing if it clears it.
+ *
+ * The single rule, deliberately. Before this existed the probe checked the
+ * pinned endpoint one way, warned about fallbacks a second way, and the
+ * repair accepted a replacement a third way -- three copies that had already
+ * drifted apart, the repair being stricter than the probe for no stated
+ * reason. The second fire drill found exactly this class of bug one level up,
+ * in a pull request body that advertised a check the workflow no longer ran.
+ *
+ * The order of the tests is the order of severity: answered nothing, lost the
+ * deepest event, short on events.
+ *
+ * @param report What the endpoint served.
+ * @param baseline What a known-good run recorded.
+ * @returns One line naming the shortfall, or undefined when there is none.
+ */
+export function baselineShortfall(
+  report: EndpointReport,
+  baseline: Baseline,
+): string | undefined {
+  if (!report.ok) return report.error || "did not answer";
+
+  if (baseline.anchor && !report.batchKeys.includes(baseline.anchor.batchKey)) {
+    return (
+      `did not serve the oldest certificate (${baseline.anchor.batchId} at ` +
+      `block ${baseline.anchor.block}), so its log history begins too late`
+    );
+  }
+
+  if (report.issued < baseline.issued) {
+    return (
+      `served ${report.issued} issued events, below the baseline of ` +
+      `${baseline.issued}. An endpoint that has pruned history answers with ` +
+      `an empty list and HTTP 200`
+    );
+  }
+
+  if (report.revoked < baseline.revoked) {
+    return (
+      `served ${report.revoked} revocations, below the baseline of ` +
+      `${baseline.revoked}`
+    );
+  }
+
+  return undefined;
+}
 
 /**
  * Shortens third-party error text to a single bounded line.
@@ -244,6 +358,8 @@ export async function probeEndpoint(
         reachable: true,
         issued: scan.issued.length,
         revoked: scan.revoked.length,
+        batchKeys: scan.issued.map((log) => log.args.batchKey ?? ""),
+        oldest: oldestOf(scan.issued),
         rangeCount: scan.rangeCount,
         attempts: attempt,
         elapsedMs: Date.now() - started,
@@ -261,10 +377,89 @@ export async function probeEndpoint(
     reachable,
     issued: 0,
     revoked: 0,
+    batchKeys: [],
     rangeCount: 0,
     attempts: maxAttempts,
     elapsedMs: Date.now() - started,
     error: lastError,
+  };
+}
+
+/** Either the baseline to record, or why recording was refused. */
+export type BaselineWrite =
+  | { baseline: Baseline; refusals?: undefined }
+  | { baseline?: undefined; refusals: string[] };
+
+/**
+ * Decides what a `--write-baseline` run should record.
+ *
+ * Pure, and separate from the command that writes the file, because this is
+ * the one value in the loop that does not come from a provider -- and so the
+ * one value a provider must never be able to talk down. The counts are a
+ * floor, the anchor is an identity, and both only ever move up or stay put
+ * unless a human passes `--force`.
+ *
+ * The anchor is taken from the deepest event any healthy endpoint could see,
+ * not from one endpoint's view: recording it from a provider whose window
+ * already starts late would write down the second event as if it were the
+ * first, and every later check would be blind to the loss of the real first.
+ *
+ * @param previous The baseline on disk, if any.
+ * @param healthy Reports from endpoints that answered; callers filter.
+ * @param today Date to stamp, as `YYYY-MM-DD`.
+ * @param force Allow a weaker baseline than the one on disk.
+ * @returns The baseline to write, or the reasons it was refused.
+ */
+export function baselineToWrite(
+  previous: Baseline | undefined,
+  healthy: readonly EndpointReport[],
+  today: string,
+  force = false,
+): BaselineWrite {
+  if (healthy.length === 0) {
+    return { refusals: ["no endpoint answered"] };
+  }
+
+  const issued = Math.min(...healthy.map((report) => report.issued));
+  const revoked = Math.min(...healthy.map((report) => report.revoked));
+  const seen = healthy
+    .map((report) => report.oldest)
+    .filter((anchor): anchor is Anchor => !!anchor)
+    .sort((a, b) => a.block - b.block);
+
+  if (previous && !force) {
+    const refusals: string[] = [];
+    if (issued < previous.issued) {
+      refusals.push(`issued would drop from ${previous.issued} to ${issued}`);
+    }
+    if (revoked < previous.revoked) {
+      refusals.push(`revoked would drop from ${previous.revoked} to ${revoked}`);
+    }
+    if (
+      previous.anchor &&
+      seen.length > 0 &&
+      seen[0].batchKey !== previous.anchor.batchKey
+    ) {
+      refusals.push(
+        `the oldest event on offer (${seen[0].batchId}) is not the recorded ` +
+          `anchor (${previous.anchor.batchId})`,
+      );
+    }
+    if (refusals.length > 0) return { refusals };
+  }
+
+  // Keeping the recorded anchor is the default even when nothing is wrong:
+  // the first event cannot change, so a different one showing up here means
+  // this run is seeing less than the run that recorded it.
+  const anchor = force ? (seen[0] ?? previous?.anchor) : (previous?.anchor ?? seen[0]);
+
+  return {
+    baseline: {
+      recordedAt: today,
+      issued,
+      revoked,
+      ...(anchor ? { anchor } : {}),
+    },
   };
 }
 

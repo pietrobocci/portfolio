@@ -9,17 +9,26 @@
 //   An endpoint that has pruned the deployment block can answer an
 //   eth_getLogs call with an empty array and HTTP 200. The page then renders
 //   "No certificates issued yet" and looks fine. That is the failure mode
-//   worth catching, so the assertion is a COUNT against a recorded baseline,
-//   not the absence of an exception. Events only accumulate on a chain, so
-//   "at least as many as last time" is always a safe expectation; fewer
-//   means the endpoint is lying.
+//   worth catching, so the assertion is about the DATA SERVED against a
+//   recorded baseline, not the absence of an exception.
+//
+//   Two assertions, because they catch different things. The anchor names the
+//   oldest issue event and asks whether the endpoint still serves it: a
+//   provider that has dropped old log history serves a window running to the
+//   head, so that one question settles whether its window still begins
+//   before the history does, and it never needs updating because the first
+//   event stays the first. The count floor catches a gap in the middle, which
+//   the anchor cannot see -- and it is only as recent as the last
+//   --write-baseline run.
 //
 // It deliberately imports SEPOLIA_RPC_ENDPOINTS, the deployment and the scan
 // itself from the app, so changing rpc.ts changes exactly what gets probed.
 //
 // Usage:
 //   tsx scripts/probe-rpc.mts                  # check, exit non-zero on failure
-//   tsx scripts/probe-rpc.mts --write-baseline # record today's counts
+//   tsx scripts/probe-rpc.mts --write-baseline # record today's counts and anchor
+//   tsx scripts/probe-rpc.mts --write-baseline --force
+//                                              # ...even if that weakens it
 //   tsx scripts/probe-rpc.mts --json           # machine-readable report only
 
 import { writeFileSync } from "node:fs";
@@ -33,9 +42,10 @@ import {
 import { SEPOLIA_RPC_ENDPOINTS } from "../src/features/batch-certify/lib/rpc";
 import {
   BASELINE_PATH,
+  baselineShortfall,
+  baselineToWrite,
   probeEndpoint,
   readBaseline,
-  type Baseline,
   type EndpointReport,
 } from "./rpcProbe";
 
@@ -44,6 +54,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 async function main(): Promise<number> {
   const writeBaseline = process.argv.includes("--write-baseline");
   const jsonOnly = process.argv.includes("--json");
+  const force = process.argv.includes("--force");
   const log = (line: string) => {
     if (!jsonOnly) console.log(line);
   };
@@ -74,20 +85,31 @@ async function main(): Promise<number> {
   }
 
   if (writeBaseline) {
-    const healthy = reports.filter((report) => report.ok);
-    if (healthy.length === 0) {
-      console.error("\nRefusing to record a baseline: no endpoint answered.");
+    const decision = baselineToWrite(
+      readBaseline(),
+      reports.filter((report) => report.ok),
+      new Date().toISOString().slice(0, 10),
+      force,
+    );
+
+    if (decision.refusals) {
+      console.error("\nRefusing to weaken the baseline:");
+      for (const refusal of decision.refusals) console.error(`  - ${refusal}`);
+      console.error(
+        "\nThat is what a pruned endpoint looks like from here. If the drop" +
+          " is real, re-run with --force.",
+      );
       return 1;
     }
-    // The lowest healthy count, so the baseline is a floor every provider
-    // can clear rather than the best one's score.
-    const baseline: Baseline = {
-      recordedAt: new Date().toISOString().slice(0, 10),
-      issued: Math.min(...healthy.map((report) => report.issued)),
-      revoked: Math.min(...healthy.map((report) => report.revoked)),
-    };
+
+    const baseline = decision.baseline;
     writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`);
-    log(`\nBaseline written: ${baseline.issued} issued, ${baseline.revoked} revoked.`);
+    log(
+      `\nBaseline written: ${baseline.issued} issued, ${baseline.revoked} revoked` +
+        (baseline.anchor
+          ? `, anchored on ${baseline.anchor.batchId} at block ${baseline.anchor.block}.`
+          : ", with no anchor: no endpoint served an issue event."),
+    );
     return 0;
   }
 
@@ -104,14 +126,9 @@ async function main(): Promise<number> {
   const [primary, ...fallbacks] = reports;
   const failures: string[] = [];
 
-  if (!primary.ok) {
-    failures.push(`${primary.provider} (primary) did not answer: ${primary.error}`);
-  } else if (primary.issued < baseline.issued) {
-    failures.push(
-      `${primary.provider} (primary) served ${primary.issued} issued events, ` +
-        `below the baseline of ${baseline.issued}. An endpoint that has pruned ` +
-        `history answers with an empty list and HTTP 200.`,
-    );
+  const primaryShortfall = baselineShortfall(primary, baseline);
+  if (primaryShortfall) {
+    failures.push(`${primary.provider} (primary) ${primaryShortfall}.`);
   }
 
   // Fallbacks are reported, never escalated. PublicNode has pruned the
@@ -120,11 +137,11 @@ async function main(): Promise<number> {
   // than first. Failing the run on it would mean an alarm that is permanently
   // on, which is the fastest way to teach everyone to ignore the alarm.
   const warnings = fallbacks
-    .filter((report) => !report.ok || report.issued < baseline.issued)
+    .map((report) => ({ report, shortfall: baselineShortfall(report, baseline) }))
+    .filter(({ shortfall }) => shortfall !== undefined)
     .map(
-      (report) =>
-        `${report.provider} (fallback) cannot serve the history: ` +
-        `${report.error ?? `${report.issued} issued, below ${baseline.issued}`}`,
+      ({ report, shortfall }) =>
+        `${report.provider} (fallback) ${shortfall}.`,
     );
 
   const summary = {

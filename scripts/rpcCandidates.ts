@@ -5,7 +5,12 @@
 // decisions the repair makes are unit-tested without touching the network or
 // the filesystem. The network half lives in repair-rpc.mts.
 
-import type { Baseline, Endpoint, EndpointReport } from "./rpcProbe";
+import {
+  baselineShortfall,
+  type Baseline,
+  type Endpoint,
+  type EndpointReport,
+} from "./rpcProbe";
 
 /**
  * Public Sepolia endpoints the repair may pin in place of a broken one.
@@ -40,10 +45,12 @@ export const REGION_START = "// <endpoints>";
 export const REGION_END = "// </endpoints>";
 
 /**
- * Whether an endpoint served at least as much history as the baseline.
+ * Whether an endpoint is fit to be pinned.
  *
- * Both counts are checked. A revocation is a separate event type read through
- * a separate call, so an endpoint can serve one and not the other.
+ * Delegates to {@link baselineShortfall} rather than restating the rule. The
+ * repair used to carry its own copy, which had drifted into being stricter
+ * than the probe's -- so an endpoint could pass the scheduled check and still
+ * be rejected as a replacement, with nothing in the code saying why.
  *
  * @param report What the endpoint served.
  * @param baseline Floor recorded while the demo was known healthy.
@@ -53,11 +60,7 @@ export function clearsBaseline(
   report: EndpointReport,
   baseline: Baseline,
 ): boolean {
-  return (
-    report.ok &&
-    report.issued >= baseline.issued &&
-    report.revoked >= baseline.revoked
-  );
+  return baselineShortfall(report, baseline) === undefined;
 }
 
 /**
