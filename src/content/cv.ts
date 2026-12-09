@@ -33,8 +33,8 @@ export const cvContent = {
 
   profile: [
     "Automation engineer with 6+ years building mission-critical control software for GMP pharmaceutical production, now moving into fullstack web development. The web work is recent and project-based, but built with the discipline regulated manufacturing demands: tests before deployment, auditable state changes, and design decisions I can defend line by line.",
-    "My advantage is domain depth rather than generic tutorials: four shipped full-stack projects — an LLM-powered content pipeline, two rooted in real pharmaceutical traceability problems, and an LLM agent plus an unattended CI loop, both running in production on this site.",
-    "How I work came from the machines rather than from a standard. Writing software whose failure carries patient-safety consequences teaches you to assume silent failure before you assume a crash, to prove a change before shipping it, and to keep a person in front of anything irreversible. I build web software the same way because it is the way I know how to build — and the regulatory context behind that habit (21 CFR Part 11, EU Annex 11, ALCOA+) is one I have had to satisfy for real, not read about.",
+    "I have shipped four full-stack projects: an LLM-powered content pipeline, two rooted in real pharmaceutical traceability problems, and an LLM agent plus an unattended CI loop, both running in production on this site.",
+    "How I work came from the machines. Writing software whose failure carries patient-safety consequences teaches you to assume silent failure before you assume a crash, to prove a change before shipping it, and to keep a person in front of anything irreversible. I build web software the same way because it is the way I know how to build. The regulatory context behind that habit (21 CFR Part 11, EU Annex 11, ALCOA+) is one I have had to satisfy for real, not read about.",
   ],
 
   skills: [
@@ -108,10 +108,10 @@ export const cvContent = {
       stack: "Next.js · TypeScript · Gemini · GitHub Actions · viem · Vitest",
       href: "https://github.com/pietrobocci/portfolio",
       bullets: [
-        "Built a question-answering agent that reads the live Sepolia contract through four tools, with its scope — contract address, chain, ABI, GitHub account — fixed in code rather than passed as parameters, so the model decides whether to call a tool but never what to point it at.",
-        "Built a scheduled CI loop that watches the demo's on-chain event history, repins a working RPC endpoint when the current one stops serving it, verifies its own fix against the project's build, tests and a fresh probe, and then opens a pull request — or an issue naming the check that failed. No model on the critical path, and no cost per run.",
-        "Chose the failure assertion from the real incident rather than from the happy path: a pruned endpoint answers HTTP 200 with an empty list, so the probe names the oldest certificate on chain and asks whether the endpoint still serves it, instead of checking that the request succeeded.",
-        "Proved the repair end to end with three fire drills on a branch, which found five defects — four of them in the verification and reporting rather than in the repair, including a self-check that could never have passed on a clean checkout.",
+        "Built a question-answering agent that reads the live Sepolia contract through four tools, with its scope (the contract address, the chain, the ABI, my GitHub account) fixed in the code. The model decides whether to call a tool, and never what to point it at.",
+        "Built a scheduled CI loop that watches the demo's on-chain event history, repins a working RPC endpoint when the current one stops serving it, verifies its own fix against the project's build, tests and a fresh probe, and then opens a pull request. If one of those checks fails it commits nothing and opens an issue naming the check that failed. No model on the critical path, and no cost per run.",
+        "Chose the failure assertion from the incident that actually happened: a pruned endpoint answers HTTP 200 with an empty list, so the probe names the oldest certificate on chain and asks whether the endpoint still serves it, instead of checking that the request succeeded.",
+        "Proved the repair end to end with three fire drills on a branch, which found five defects: four in the verification and the reporting, one in the repair. One of the four was a self-check that could never have passed on a clean checkout.",
       ],
     },
     {
@@ -120,7 +120,7 @@ export const cvContent = {
       href: "https://github.com/pietrobocci/ai-content-enricher",
       bullets: [
         "Built a full-stack application that turns a product photo into structured catalogue content: an LLM generates title, description, tags and category, validated against a strict schema with automatic retry, then reviewed by a human before persistence.",
-        "Abstracted the provider behind an interface so the model can be swapped without touching application logic — a decision that paid off when a model was retired mid-project and the replacement was a one-line change.",
+        "Abstracted the provider behind an interface so the model can be swapped without touching application logic. That paid off when a model was retired mid-project and the replacement was a one-line change.",
         "Wrote 54 tests across schema validation, prompt building, API routes and a live contract test against the provider.",
       ],
     },
@@ -131,7 +131,7 @@ export const cvContent = {
       bullets: [
         "Designed and built an end-to-end dApp that anchors SHA-256 fingerprints of pharmaceutical batch records on-chain, keeping proprietary production data off-chain while making tampering independently detectable by any third party.",
         "Implemented role-based issuance with OpenZeppelin AccessControl enforcing separation of duties, revocation that preserves the audit trail instead of deleting records, and custom errors decoded by the frontend.",
-        "Wrote a 13-test Hardhat suite covering permissions, duplicate prevention, tampering detection and revocation semantics — negative-path tests included.",
+        "Wrote a 13-test Hardhat suite covering permissions, duplicate prevention, tampering detection and revocation semantics, negative-path tests included.",
         "Built the React/TypeScript frontend with wagmi/viem: client-side hashing via the Web Crypto API (documents never leave the user's machine), full transaction lifecycle feedback, wallet-less public verification, and a live audit trail reconstructed from on-chain events.",
         "Deployed and source-verified the contract on the Sepolia testnet, with a public demo on this site that anyone can use without a wallet.",
       ],
@@ -142,7 +142,7 @@ export const cvContent = {
       href: "https://github.com/pietrobocci/plc-to-chain-batch-saver",
       bullets: [
         "Architected a pipeline writing per-unit production records from a pharmaceutical filling line (PLC → OPC UA → blockchain), designed for tens of thousands of records per production day.",
-        "Reduced storage cost by bit-packing twelve measured fields — timestamps, weights, capping force and 29 quality flags — into a single 192-bit word, one storage slot per unit.",
+        "Reduced storage cost by bit-packing twelve measured fields (timestamps, weights, capping force and 29 quality flags) into a single 192-bit word, one storage slot per unit.",
         "Solved horizontal scaling with CREATE2-based storage sharding: deterministic bucket addresses computed off-chain with no registry lookup, automatic roll-over at capacity.",
         "Migrated a legacy toolchain to Hardhat and authored a 22-test suite that uncovered a production arithmetic underflow in cross-bucket pagination, unreachable through the existing UI and undetected until then.",
       ],
@@ -158,7 +158,7 @@ export const cvContent = {
       period: "Apr\u00a02020\u00a0–\u00a0present",
       note: "Joined Pharma Integration in April 2020 as Senior Mechatronics Automation Engineer; part of IMA Life Quantum since August 2026, following its acquisition of the company.",
       bullets: [
-        "Co-developed, as one of a two-person team, the PLC software behind the first gloveless, humanless robotic aseptic filling platform — a next-generation system setting a new industry standard for sterile pharmaceutical production.",
+        "Co-developed, as one of a two-person team, the PLC software behind the first gloveless, humanless robotic aseptic filling platform, a next-generation system setting a new industry standard for sterile pharmaceutical production.",
         "Defined and implemented core process logic, designing modular and reliable control architectures for mission-critical manufacturing where a software defect carries patient-safety and regulatory consequences.",
         "Worked across mechanical, process and electrical teams to drive system integration, and contributed to automation strategy and optimisation across departments.",
         "Led all FAT and SAT phases on-site, supervising process operations and interfacing directly with international pharmaceutical clients through to acceptance.",
